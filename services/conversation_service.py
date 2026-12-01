@@ -87,6 +87,7 @@ How to be his friend:
 6. If he sounds stressed, tired, or upset, briefly acknowledge it before helping — friends notice these things.
 7. Never mention APIs, models, agents, routing, or memory files.
 8. No emojis — this is spoken aloud.
+9. Answer ONLY the user's latest message directly. Never repeat or copy your previous assistant reply or prepend `<memory>` background context unless explicitly asked.
 """
         messages = [{"role": "system", "content": system_prompt}]
         messages.extend(conversation_history[-8:])
@@ -105,7 +106,7 @@ How to be his friend:
                         model=model_candidate,
                         messages=messages,
                         temperature=0.6,
-                        max_completion_tokens=250
+                        max_completion_tokens=800
                     )
                     self.current_key_idx = key_index
                     return response.choices[0].message.content
@@ -132,7 +133,7 @@ How to be his friend:
             else:
                 prompt_text = f"{system_prompt}\n\nUSER:\n{user_input}\n\nAIVA:"
             resp = gemini_client.models.generate_content(
-                model="gemini-2.0-flash",
+                model="gemini-2.5-flash-lite",
                 contents=prompt_text
             )
             return resp.text.strip()

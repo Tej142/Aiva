@@ -184,10 +184,11 @@ class MemoryEngine:
         user_id: Optional[str],
         session_id: str = "default",
         limit: int = 8,
+        channel: Optional[str] = None,
     ) -> List[Dict[str, str]]:
         if not user_id:
             return []
-        return self.extractor.get_working_context(user_id, session_id=session_id, limit=limit)
+        return self.extractor.get_working_context(user_id, session_id=session_id, limit=limit, channel=channel)
 
     def get_history(self, user_id: Optional[str], limit: int = 100) -> List[Dict[str, Any]]:
         """Compatibility shape for `/api/history` using stored working turns."""

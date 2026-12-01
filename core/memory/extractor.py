@@ -332,7 +332,13 @@ class MemoryExtractor:
         log_memory("capture", (time.perf_counter() - t0) * 1000, "ok", user_id=user_id, channel=channel)
         return w_item if ok else None
 
-    def get_working_context(self, user_id: str, session_id: str = "default", limit: int = 8) -> List[Dict[str, str]]:
+    def get_working_context(
+        self,
+        user_id: str,
+        session_id: str = "default",
+        limit: int = 8,
+        channel: Optional[str] = None,
+    ) -> List[Dict[str, str]]:
         settings = self.store.get_memory_settings(user_id)
         if not settings.memory_enabled:
             return []
@@ -340,15 +346,17 @@ class MemoryExtractor:
         with self._buf_lock:
             buf = self._buffers.get(key)
             if buf and buf["turns"]:
+                turns = buf["turns"]
+                if channel:
+                    chan_turns = [t for t in turns if (t.channel or "hud") == channel]
+                    turns = chan_turns if chan_turns else turns
                 msgs: List[Dict[str, str]] = []
-                if buf["summary"]:
-                    msgs.append({"role": "system", "content": f"Earlier session summary: {buf['summary']}"})
-                for t in buf["turns"][-limit:]:
+                for t in turns[-limit:]:
                     msgs.append({"role": "assistant" if t.role == "assistant" else "user", "content": t.content})
                 return msgs
 
         # Fallback to persisted working turns from SQLite
-        items = self.store.get_working_turns(user_id, limit=limit)
+        items = self.store.get_working_turns(user_id, limit=limit, channel=channel)
         out: List[Dict[str, str]] = []
         for item in items:
             if item.content.startswith("assistant: "):

@@ -193,7 +193,7 @@ class LLMGateway:
         stream: bool = False,
         on_delta: Optional[Callable[[str], Any]] = None,
         temperature: float = 0.35,
-        max_tokens: int = 800,
+        max_tokens: int = 1600,
         timeout_s: float = 20.0,
     ) -> LLMResponse:
         """Execute a pooled chat/tool call using Tier 1 (fast Groq) or Tier 2 (Gemini/stronger)."""
@@ -294,11 +294,12 @@ class LLMGateway:
                 key = self.groq_keys[k_idx]
                 client = self._make_groq_client(key)
                 try:
+                    effective_max_tokens = max(max_tokens, 1600) if "gpt-oss" in model else max_tokens
                     kwargs: Dict[str, Any] = {
                         "model": model,
                         "messages": messages,
                         "temperature": temperature,
-                        "max_completion_tokens": max_tokens,
+                        "max_completion_tokens": effective_max_tokens,
                     }
                     if "gpt-oss" in model:
                         kwargs["reasoning_effort"] = effort
@@ -313,6 +314,7 @@ class LLMGateway:
                         tc_accum: Dict[int, Dict[str, str]] = {}
                         first_token_ms = 0.0
                         finish_reason = "stop"
+                        suppress_stream = False
 
                         async for chunk in stream_resp:
                             choices = getattr(chunk, "choices", None) or []
@@ -324,14 +326,9 @@ class LLMGateway:
                             delta = getattr(ch0, "delta", None)
                             if not delta:
                                 continue
-                            content = getattr(delta, "content", None)
-                            if content:
-                                if first_token_ms == 0.0:
-                                    first_token_ms = (time.perf_counter() - t0) * 1000
-                                text_parts.append(content)
-                                await self._emit_delta(on_delta, content)
                             tcs = getattr(delta, "tool_calls", None) or []
                             for tc in tcs:
+                                suppress_stream = True
                                 if first_token_ms == 0.0:
                                     first_token_ms = (time.perf_counter() - t0) * 1000
                                 idx = int(getattr(tc, "index", 0) or 0)
@@ -344,6 +341,15 @@ class LLMGateway:
                                         slot["name"] += fn.name
                                     if getattr(fn, "arguments", None):
                                         slot["arguments"] += fn.arguments
+                            content = getattr(delta, "content", None)
+                            if content:
+                                if first_token_ms == 0.0:
+                                    first_token_ms = (time.perf_counter() - t0) * 1000
+                                if not text_parts and tools and content.lstrip().startswith(("{", "```")):
+                                    suppress_stream = True
+                                text_parts.append(content)
+                                if not suppress_stream:
+                                    await self._emit_delta(on_delta, content)
 
                         full_text = "".join(text_parts).strip()
                         parsed_calls = self._parse_native_tool_calls(
@@ -357,6 +363,7 @@ class LLMGateway:
                         full_text = (getattr(msg, "content", None) or "").strip()
                         finish_reason = getattr(ch0, "finish_reason", None) or "stop"
                         parsed_calls = self._parse_native_tool_calls(getattr(msg, "tool_calls", None) or [])
+                        suppress_stream = False
 
                     used_json = False
                     if not parsed_calls and tools and full_text:
@@ -365,6 +372,9 @@ class LLMGateway:
                             parsed_calls = fb_calls
                             full_text = clean_txt
                             used_json = True
+
+                    if stream and suppress_stream and full_text and not parsed_calls:
+                        await self._emit_delta(on_delta, full_text)
 
                     self._groq_idx = k_idx
                     return LLMResponse(
@@ -410,7 +420,9 @@ class LLMGateway:
         n_keys = len(self.gemini_keys)
         last_err: Optional[Exception] = None
 
-        prompt_text = self._messages_to_prompt(messages, tools=tools)
+        sys_parts = [str(m.get("content") or "").strip() for m in messages if m.get("role") == "system" and m.get("content")]
+        non_sys = [m for m in messages if m.get("role") != "system"]
+        prompt_text = self._messages_to_prompt(non_sys if sys_parts else messages, tools=tools)
         for offset in range(n_keys):
             k_idx = (self._gemini_idx + offset) % n_keys
             key = self.gemini_keys[k_idx]
@@ -430,11 +442,15 @@ class LLMGateway:
                             )
                         )
                 cfg_kw: Dict[str, Any] = {"temperature": temperature}
+                if sys_parts:
+                    cfg_kw["system_instruction"] = "\n\n".join(sys_parts)
                 if func_decls:
                     cfg_kw["tools"] = [types.Tool(function_declarations=func_decls)]
                 cfg_arg = types.GenerateContentConfig(**cfg_kw)
             except Exception:
                 cfg_arg = None
+                if sys_parts:
+                    prompt_text = self._messages_to_prompt(messages, tools=tools)
 
             gem_models = [m for m in self.get_tier2_models() if "gemini" in m.lower()] or list(self.TIER2_GEMINI_MODELS)
             for gem_model in gem_models:

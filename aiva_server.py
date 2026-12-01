@@ -591,6 +591,8 @@ def api_chat_stream():
         tts_q: asyncio.Queue = asyncio.Queue()
         spoken_buf = ""
         deltas_seen = False
+        stream_tts_sentences = 0
+        stream_tts_chars = 0
         tts_chunk_idx = 0
         tts_first_audio_ms = 0.0
 
@@ -616,7 +618,7 @@ def api_chat_stream():
         event_q.put(("status", {"status": "thinking"}))
 
         async def _on_event(ev: dict):
-            nonlocal spoken_buf, deltas_seen
+            nonlocal spoken_buf, deltas_seen, stream_tts_sentences, stream_tts_chars
             if not isinstance(ev, dict):
                 return
             ev_type = ev.get("type")
@@ -624,16 +626,28 @@ def api_chat_stream():
                 event_q.put(("status", {"status": ev.get("status") or ev.get("stage") or "working"}))
             elif ev_type == "tool":
                 event_q.put(("tool", {"name": ev.get("name", ""), "status": ev.get("status", "ok")}))
+            elif ev_type == "delta_reset":
+                spoken_buf = ""
+                deltas_seen = False
+                stream_tts_sentences = 0
+                stream_tts_chars = 0
+                event_q.put(("delta_reset", {}))
             elif ev_type == "delta":
                 tok = str(ev.get("delta") or "")
                 if not tok:
                     return
                 deltas_seen = True
                 event_q.put(("delta", {"delta": tok}))
-                if include_audio:
+                if include_audio and stream_tts_sentences < 2 and stream_tts_chars < 260:
                     spoken_buf += tok
+                    if spoken_buf.lstrip().startswith(("{", "```")):
+                        return
                     sentences, spoken_buf = pop_complete_sentences(spoken_buf)
                     for sent in sentences:
+                        if stream_tts_sentences >= 2 or stream_tts_chars >= 260:
+                            break
+                        stream_tts_sentences += 1
+                        stream_tts_chars += len(sent)
                         await tts_q.put(sent)
 
         try:
@@ -686,8 +700,9 @@ def api_chat_stream():
                 result = {**result, "response": shaped_text, "speech_text": speech_text}
 
             if include_audio:
-                if deltas_seen and spoken_buf.strip():
-                    await tts_q.put(spoken_buf.strip())
+                if deltas_seen and spoken_buf.strip() and stream_tts_sentences < 2 and stream_tts_chars < 260:
+                    if not spoken_buf.lstrip().startswith(("{", "```")):
+                        await tts_q.put(spoken_buf.strip())
                     spoken_buf = ""
                 elif not deltas_seen and speech_text:
                     for sent in split_sentences(speech_text):

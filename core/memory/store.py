@@ -830,16 +830,18 @@ class MemoryStore:
         rows = self._conn().execute(sql, params).fetchall()
         return [self._row_to_memory(r) for r in rows]
 
-    def get_working_turns(self, user_id: str, limit: int = 50) -> List[MemoryItem]:
-        rows = self._conn().execute(
-            """
+    def get_working_turns(self, user_id: str, limit: int = 50, channel: Optional[str] = None) -> List[MemoryItem]:
+        sql = """
             SELECT * FROM memories
             WHERE user_id = ? AND type = ? AND status = ?
-            ORDER BY created_at DESC
-            LIMIT ?
-            """,
-            (user_id, MemoryType.WORKING.value, MemoryStatus.ACTIVE.value, int(limit)),
-        ).fetchall()
+        """
+        params: List[Any] = [user_id, MemoryType.WORKING.value, MemoryStatus.ACTIVE.value]
+        if channel:
+            sql += " AND channel = ?"
+            params.append(channel)
+        sql += " ORDER BY created_at DESC LIMIT ?"
+        params.append(int(limit))
+        rows = self._conn().execute(sql, params).fetchall()
         items = [self._row_to_memory(r) for r in rows]
         items.reverse()
         return items

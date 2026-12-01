@@ -237,3 +237,57 @@ class TestStreamingAndTelemetry(unittest.TestCase):
         vm = open(vm_path, "r", encoding="utf-8").read()
         self.assertIn("enqueueAudioChunk", vm)
         self.assertIn("onBargeInAbort", vm)
+        self.assertIn("delta_reset", js)
+
+    def test_chat_stream_delta_reset_clears_pre_response_tts_and_caps_sentences(self):
+        async def fake_handle_turn(user_input, *, user_id, channel="hud", session_id="default", device_name=None, on_event=None):
+            if on_event:
+                await on_event({"type": "delta", "delta": "Unfinished pre-tool fragment"})
+                await on_event({"type": "delta_reset"})
+                await on_event({"type": "delta", "delta": "First final sentence. "})
+                await on_event({"type": "delta", "delta": "Second final sentence. "})
+                await on_event({"type": "delta", "delta": "Third sentence should only stay on screen."})
+            return {
+                "response": "First final sentence. Second final sentence. Third sentence should only stay on screen.",
+                "speech_text": "First final sentence. Second final sentence.",
+                "tier": 1,
+                "tag": "conversation",
+                "tools": [],
+                "timings": {"total_ms": 50.0},
+                "route": "conversation",
+            }
+
+        fake_voice = types.SimpleNamespace(generate_tts_audio=AsyncMock(return_value=b"MP3BYTES"))
+        fake_orch = types.SimpleNamespace(handle_turn=fake_handle_turn)
+        fake_kernel = types.SimpleNamespace(
+            running=True,
+            set_active_user=MagicMock(),
+            agent_orchestrator=fake_orch,
+            input_handler=types.SimpleNamespace(),
+            voice_service=fake_voice,
+            capabilities={},
+            telemetry=None,
+        )
+
+        with patch.object(aiva_server, "db", self.db), \
+             patch.object(aiva_server, "auth_service", self.auth), \
+             patch.object(aiva_server, "kernel", fake_kernel), \
+             patch.object(aiva_server, "kernel_loop", None), \
+             patch.object(aiva_server.auth_service, "verify_access_token", return_value={"sub": self.user_a["id"]}), \
+             patch.dict(os.environ, {"AIVA_AGENT_CORE": "1"}):
+            client = aiva_server.app.test_client()
+            resp = client.post(
+                "/api/chat/stream",
+                json={"message": "tell me more", "include_audio": True},
+                headers={"Authorization": "Bearer fake-token"},
+            )
+            self.assertEqual(resp.status_code, 200)
+            events = _parse_sse(resp.get_data(as_text=True))
+
+        names = [e[0] for e in events]
+        self.assertIn("delta_reset", names)
+        audio_events = [p for n, p in events if n == "audio_chunk"]
+        self.assertEqual(len(audio_events), 2)
+        spoken_joined = " ".join(ev["text"] for ev in audio_events)
+        self.assertNotIn("pre-tool", spoken_joined)
+        self.assertNotIn("Third sentence", spoken_joined)

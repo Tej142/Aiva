@@ -578,7 +578,14 @@ class AgentOrchestrator:
         history = []
         if self.memory_engine and user_id:
             try:
-                history = self.memory_engine.get_working_messages(user_id, session_id=session_id, limit=6) or []
+                try:
+                    history = self.memory_engine.get_working_messages(
+                        user_id, session_id=session_id, limit=6, channel=channel
+                    ) or []
+                except TypeError:
+                    history = self.memory_engine.get_working_messages(
+                        user_id, session_id=session_id, limit=6
+                    ) or []
             except Exception:
                 history = []
 
@@ -670,6 +677,7 @@ class AgentOrchestrator:
                     reasoning_effort=step_effort,
                     stream=True,
                     on_delta=_on_delta if on_event else None,
+                    max_tokens=2400 if current_tier >= 2 else 1600,
                     timeout_s=step_timeout,
                 )
             except Exception as err:
@@ -711,6 +719,8 @@ class AgentOrchestrator:
                     check_done = True
                     if verdict in ("partial", "wrong") and not recovery_attempted:
                         recovery_attempted = True
+                        if stream_deltas:
+                            await self._emit_event(on_event, {"type": "delta_reset"})
                         messages.append({"role": "assistant", "content": draft_text})
                         messages.append({
                             "role": "user",
@@ -725,6 +735,10 @@ class AgentOrchestrator:
 
                 final_text = draft_text
                 break
+
+            # Clear any pre-tool / JSON fallback deltas emitted before tool calls are executed
+            if stream_deltas:
+                await self._emit_event(on_event, {"type": "delta_reset"})
 
             # Handle explicit escalation meta-tool first
             escalate_calls = [tc for tc in llm_resp.tool_calls if tc.name == "escalate"]

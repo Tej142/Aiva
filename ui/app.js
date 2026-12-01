@@ -866,6 +866,9 @@ async function sendUserMessage(query) {
                     window.AivaVoice?.playEarcon?.('action');
                 }
                 renderProgress();
+            } else if (evType === 'delta_reset') {
+                streamedText = '';
+                renderProgress();
             } else if (evType === 'delta') {
                 const tok = String(payload.delta || '');
                 if (tok) {

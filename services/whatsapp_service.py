@@ -2063,6 +2063,7 @@ class WhatsAppService:
                     speak=False,
                     user_id=user_id,
                     channel="whatsapp",
+                    session_id="whatsapp",
                     turn_origin="user_explicit",
                 )
                 if isinstance(res, dict):
