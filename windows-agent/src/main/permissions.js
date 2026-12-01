@@ -24,7 +24,7 @@ class PermissionsManager {
     } catch (e) {
       console.error('[Permissions] Failed to read permissions config:', e);
     }
-    // Sane assistant defaults: desktop productivity enabled, power lock guarded
+    // Sane assistant defaults: desktop productivity & safe remote screen lock enabled; shutdown/restart guarded
     return {
       open_apps: true,
       open_apps_urls: true,
@@ -33,6 +33,8 @@ class PermissionsManager {
       files: true,
       file_access: true,
       screenshot: true,
+      lock_screen: true,
+      system_info: true,
       system_power: false,
       power_control: false
     };
@@ -98,17 +100,68 @@ class PermissionsManager {
       case 'screenshot':
         return Boolean(this.permissions.screenshot);
 
+      case 'get_device_info':
+      case 'system_info':
+        return Boolean(this.permissions.system_info ?? true);
+
       case 'lock_screen':
+        return Boolean(this.permissions.lock_screen ?? true) || Boolean(this.permissions.system_power ?? this.permissions.power_control);
+
+      case 'sleep':
+      case 'restart':
+      case 'shutdown':
+      case 'hibernate':
       case 'system_power':
         return Boolean(this.permissions.system_power ?? this.permissions.power_control);
 
       case 'open_file':
       case 'open_folder':
-        return Boolean(this.permissions.files ?? this.permissions.file_access);
+      case 'list_files':
+      case 'search_files':
+        return Boolean(this.permissions.files ?? this.permissions.file_access ?? true);
 
       default:
         return false;
     }
+  }
+
+  resolveSafeFolder(folderHint) {
+    const raw = String(folderHint || 'downloads').trim();
+    const key = raw.toLowerCase();
+    const known = {
+      downloads: app.getPath('downloads'),
+      download: app.getPath('downloads'),
+      desktop: app.getPath('desktop'),
+      documents: app.getPath('documents'),
+      docs: app.getPath('documents'),
+      pictures: app.getPath('pictures'),
+      photos: app.getPath('pictures'),
+      videos: app.getPath('videos'),
+      music: app.getPath('music'),
+      home: os.homedir(),
+      user: os.homedir(),
+    };
+    const candidate = known[key] || (path.isAbsolute(raw) ? raw : path.join(os.homedir(), raw));
+    const resolved = path.resolve(candidate);
+    if (!this.isPathAllowed(resolved)) {
+      return null;
+    }
+    return resolved;
+  }
+
+  isSensitiveEntry(entryName, fullPath) {
+    const nameLow = String(entryName || '').toLowerCase();
+    const pathLow = String(fullPath || '').toLowerCase();
+    if (!nameLow) return true;
+    if (nameLow.startsWith('.')) return true;
+    if (['desktop.ini', 'thumbs.db', 'ntuser.dat'].includes(nameLow)) return true;
+    if (nameLow.endsWith('.key') || nameLow.endsWith('.pem') || nameLow.endsWith('.pfx') || nameLow === '.env') {
+      return true;
+    }
+    if (pathLow.includes(`${path.sep}.ssh`) || pathLow.includes(`${path.sep}appdata${path.sep}`)) {
+      return true;
+    }
+    return false;
   }
 
   isPathAllowed(filePath) {

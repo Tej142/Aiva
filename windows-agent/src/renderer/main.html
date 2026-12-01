@@ -546,6 +546,7 @@
             <button class="chip" data-filter="success">Successful</button>
             <button class="chip" data-filter="error">Failed / Rejected</button>
             <button class="chip" data-filter="app">Apps &amp; URLs</button>
+            <button class="chip" data-filter="files">Files &amp; Downloads</button>
             <button class="chip" data-filter="media">Media &amp; Audio</button>
           </div>
 
@@ -710,8 +711,19 @@
 
             <div class="perm-row">
               <div class="perm-info">
-                <h4>System Power &amp; Screen Lock <span class="badge badge-danger" style="font-size: 10px;">Dangerous</span></h4>
-                <p>Lock workstation or initiate power tasks. Requires explicit popup approval.</p>
+                <h4>Remote Workstation Lock <span class="badge badge-accent" style="font-size: 10px;">App Primary</span></h4>
+                <p>Allow AIVA (including via your phone/WhatsApp) to lock your Windows screen remotely.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="perm-lock-screen">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="perm-row">
+              <div class="perm-info">
+                <h4>System Shutdown &amp; Restart <span class="badge badge-danger" style="font-size: 10px;">Dangerous</span></h4>
+                <p>Allow sleep, restart, or shutdown tasks. Always requires explicit popup confirmation.</p>
               </div>
               <label class="switch">
                 <input type="checkbox" id="perm-power">

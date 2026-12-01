@@ -549,10 +549,13 @@ class AIVAKernel:
 
             if uid and self.device_channel.get_online_devices_for_user(uid):
                 act_name = "volume_mute" if act == "mute" else "volume_set"
+                cmd_params = dict(params)
+                if act != "mute" and "level" not in cmd_params and "delta" in cmd_params:
+                    cmd_params["delta"] = cmd_params["delta"]
                 return await self.device_channel.dispatch_command(
                     user_id=uid,
                     action=act_name,
-                    params=params,
+                    params=cmd_params,
                     target_device_name=action.get("device_name")
                 )
 
@@ -725,6 +728,54 @@ class AIVAKernel:
                 )
             return {"status": "offline", "error": "device_offline", "result": "No Windows device is online."}
 
+        async def open_folder_action(action):
+            uid = _get_active_uid(action)
+            params = action.get("parameters", {})
+            if uid and self.device_channel.get_online_devices_for_user(uid):
+                return await self.device_channel.dispatch_command(
+                    user_id=uid,
+                    action="open_folder",
+                    params=params,
+                    target_device_name=action.get("device_name")
+                )
+            return {"status": "offline", "error": "device_offline", "result": "No Windows device is online."}
+
+        async def list_files_action(action):
+            uid = _get_active_uid(action)
+            params = action.get("parameters", {})
+            if uid and self.device_channel.get_online_devices_for_user(uid):
+                return await self.device_channel.dispatch_command(
+                    user_id=uid,
+                    action="list_files",
+                    params=params,
+                    target_device_name=action.get("device_name")
+                )
+            return {"status": "offline", "error": "device_offline", "result": "No Windows device is online."}
+
+        async def search_files_action(action):
+            uid = _get_active_uid(action)
+            params = action.get("parameters", {})
+            if uid and self.device_channel.get_online_devices_for_user(uid):
+                return await self.device_channel.dispatch_command(
+                    user_id=uid,
+                    action="search_files",
+                    params=params,
+                    target_device_name=action.get("device_name")
+                )
+            return {"status": "offline", "error": "device_offline", "result": "No Windows device is online."}
+
+        async def get_device_info_action(action):
+            uid = _get_active_uid(action)
+            params = action.get("parameters", {})
+            if uid and self.device_channel.get_online_devices_for_user(uid):
+                return await self.device_channel.dispatch_command(
+                    user_id=uid,
+                    action="get_device_info",
+                    params=params,
+                    target_device_name=action.get("device_name")
+                )
+            return {"status": "offline", "error": "device_offline", "result": "No Windows device is online."}
+
         async def list_running_apps_action(action):
             uid = _get_active_uid(action)
             params = action.get("parameters", {})
@@ -753,6 +804,10 @@ class AIVAKernel:
         self.capabilities.register("press_key", press_key_action)
         self.capabilities.register("hotkey", hotkey_action)
         self.capabilities.register("open_file", open_file_action)
+        self.capabilities.register("open_folder", open_folder_action)
+        self.capabilities.register("list_files", list_files_action)
+        self.capabilities.register("search_files", search_files_action)
+        self.capabilities.register("get_device_info", get_device_info_action)
         self.capabilities.register("list_running_apps", list_running_apps_action)
         self.capabilities.register("close_app", close_app_action)
 

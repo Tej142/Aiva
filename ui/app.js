@@ -203,6 +203,32 @@ function authHeaders() {
     return headers;
 }
 
+function updateCompanionDeviceStatus(devices) {
+    const valEl = document.getElementById('stat-companion-device');
+    const subEl = document.getElementById('stat-companion-sub');
+    const boxEl = document.getElementById('stat-box-companion');
+    if (!valEl) return;
+    const list = Array.isArray(devices) ? devices : [];
+    const online = list.filter(d => d && (d.is_online || d.status === 'online'));
+    if (online.length > 0) {
+        const primary = online[0];
+        valEl.textContent = 'ONLINE';
+        valEl.className = 'stat-val text-green';
+        if (subEl) subEl.textContent = primary.name || 'Windows PC';
+        if (boxEl) boxEl.title = `Connected: ${primary.name || 'Windows PC'}`;
+    } else if (list.length > 0) {
+        valEl.textContent = 'OFFLINE';
+        valEl.className = 'stat-val text-muted';
+        if (subEl) subEl.textContent = `${list[0].name || 'PC'} offline`;
+        if (boxEl) boxEl.title = 'Open the AIVA Desktop App on your PC to enable remote control.';
+    } else {
+        valEl.textContent = 'UNPAIRED';
+        valEl.className = 'stat-val text-muted';
+        if (subEl) subEl.textContent = 'Install Desktop App';
+        if (boxEl) boxEl.title = 'Install and sign into the AIVA Desktop App on your PC.';
+    }
+}
+
 function onAuthSuccess(user) {
     window._aivaCurrentUser = user;
     const overlay = document.getElementById('web-auth-overlay');
@@ -285,6 +311,7 @@ async function checkAuthStatus() {
         if (resp.status === 200) {
             const data = await resp.json();
             if (data.user) {
+                updateCompanionDeviceStatus(data.devices || []);
                 onAuthSuccess(data.user);
                 return true;
             }
@@ -2104,6 +2131,13 @@ async function pollSystemStatus() {
             }
             if (data.telemetry) {
                 updateTelemetryCards(data.telemetry);
+            }
+        }
+        if (getAccessToken()) {
+            const devResp = await fetch('/api/devices', { headers: authHeaders() });
+            if (devResp.ok) {
+                const devData = await devResp.json();
+                updateCompanionDeviceStatus(devData.devices || []);
             }
         }
     } catch {}

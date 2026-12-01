@@ -440,6 +440,7 @@ async function initMainView() {
       const keyboard = document.getElementById('perm-keyboard');
       const screenshot = document.getElementById('perm-screenshot');
       const files = document.getElementById('perm-files');
+      const lockScreen = document.getElementById('perm-lock-screen');
       const power = document.getElementById('perm-power');
 
       if (openApps) openApps.checked = Boolean(perms.open_apps);
@@ -447,6 +448,7 @@ async function initMainView() {
       if (keyboard) keyboard.checked = Boolean(perms.keyboard_input);
       if (screenshot) screenshot.checked = Boolean(perms.screenshot);
       if (files) files.checked = Boolean(perms.file_access);
+      if (lockScreen) lockScreen.checked = perms.lock_screen !== undefined ? Boolean(perms.lock_screen) : true;
       if (power) power.checked = Boolean(perms.power_control);
 
       setupPermissionChangeHandlers();
@@ -460,7 +462,8 @@ async function initMainView() {
       { id: 'perm-keyboard', key: 'keyboard_input', dangerous: true, label: 'Keyboard Typing Input' },
       { id: 'perm-screenshot', key: 'screenshot', dangerous: true, label: 'Desktop Screenshot Capture' },
       { id: 'perm-files', key: 'file_access', dangerous: true, label: 'Local File Access' },
-      { id: 'perm-power', key: 'power_control', dangerous: true, label: 'System Power & Lock' }
+      { id: 'perm-lock-screen', key: 'lock_screen', dangerous: false },
+      { id: 'perm-power', key: 'power_control', dangerous: true, label: 'System Shutdown & Restart' }
     ];
 
     toggles.forEach(t => {
@@ -486,6 +489,7 @@ async function initMainView() {
     const keyboard = document.getElementById('perm-keyboard');
     const screenshot = document.getElementById('perm-screenshot');
     const files = document.getElementById('perm-files');
+    const lockScreen = document.getElementById('perm-lock-screen');
     const power = document.getElementById('perm-power');
 
     await window.aivaAgent.savePermissions({
@@ -494,6 +498,7 @@ async function initMainView() {
       keyboard_input: keyboard ? keyboard.checked : false,
       screenshot: screenshot ? screenshot.checked : false,
       file_access: files ? files.checked : false,
+      lock_screen: lockScreen ? lockScreen.checked : true,
       power_control: power ? power.checked : false
     });
   }
@@ -721,6 +726,8 @@ async function initMainView() {
       list = list.filter(l => l.status === 'error' || l.status === 'rejected');
     } else if (activeFilter === 'app') {
       list = list.filter(l => l.action && (l.action.includes('app') || l.action.includes('url')));
+    } else if (activeFilter === 'files') {
+      list = list.filter(l => l.action && (l.action.includes('file') || l.action.includes('folder')));
     } else if (activeFilter === 'media') {
       list = list.filter(l => l.action && (l.action.includes('media') || l.action.includes('volume')));
     }

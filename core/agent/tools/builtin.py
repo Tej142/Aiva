@@ -273,9 +273,9 @@ def register_builtin_tools(
     registry.register(ToolSpec(
         name="power_control",
         description=(
-            "Control system power state: lock screen, sleep, restart, or shutdown. Destructive actions automatically require user confirmation. "
-            "WHEN to use: When the user asks to lock the screen, put PC to sleep, restart, or shutdown. "
-            "WHEN NOT to use: When on WhatsApp channel (blocked by policy), or for closing a single desktop window/app. "
+            "Control companion device power/security state: lock screen immediately, or sleep, restart, or shutdown (with confirmation). "
+            "WHEN to use: When the user asks to lock their laptop/PC/screen (works from HUD, voice, or WhatsApp), or sleep/restart/shutdown on HUD/voice. "
+            "WHEN NOT to use: For destructive shutdown/restart/sleep over WhatsApp (blocked by policy), or closing a single desktop app. "
             "Example: power_control(action='lock') or power_control(action='shutdown')"
         ),
         parameters={
@@ -287,7 +287,7 @@ def register_builtin_tools(
         },
         handler=handle_power_control,
         risk=RISK_CONFIRM,
-        allowed_channels=("hud", "voice"),  # Blocked on WhatsApp per security policy
+        allowed_channels=("hud", "voice", "whatsapp"),  # policy.py allows safe 'lock' on WhatsApp while blocking destructive power actions
         timeout_s=12.0,
         parallel_safe=False,
         category="action",
@@ -302,25 +302,49 @@ def register_builtin_tools(
                 "topic": args.get("topic") or "",
                 "content": args.get("content") or "",
             })
+        if op == "list_files":
+            return await _call_cap("list_files", ctx, {
+                "folder": args.get("folder") or "downloads",
+                "query": args.get("query") or "",
+                "sort": args.get("sort") or "recent",
+                "limit": int(args.get("limit") or 15),
+            })
+        if op == "search_files":
+            return await _call_cap("search_files", ctx, {
+                "query": args.get("query") or args.get("file_name") or "",
+                "folder": args.get("folder") or "",
+                "limit": int(args.get("limit") or 15),
+            })
+        if op == "open_folder":
+            return await _call_cap("open_folder", ctx, {
+                "folder": args.get("folder") or args.get("path") or "downloads",
+            })
         if op == "list_apps":
             return await _call_cap("list_running_apps", ctx, {})
         if op == "close_app":
             return await _call_cap("close_app", ctx, {"app_name": args.get("app_name") or ""})
-        return await _call_cap("open_file", ctx, {"path": args.get("path") or args.get("file_name") or ""})
+        return await _call_cap("open_file", ctx, {
+            "path": args.get("path") or args.get("file_name") or "",
+            "folder": args.get("folder") or "",
+        })
 
     registry.register(ToolSpec(
         name="file_access",
         description=(
-            "Open existing local files, create structured Word (.docx) documents, list running apps, or terminate an app process. "
-            "WHEN to use: When the user asks to open a specific file path, generate a Word doc from a topic, check running apps, or kill an app. "
-            "WHEN NOT to use: For vague targets like 'open that file' without an identified path (ask clarification first). "
-            "Example: file_access(action='create_doc', file_name='sprint_notes.docx', topic='Sprint 4 Retrospective')"
+            "Inspect, search, or open files and folders (Downloads, Desktop, Documents) on the user's connected Windows laptop, create Word (.docx) documents, or list/close running apps. "
+            "WHEN to use: When the user asks to show recent downloads, list/find files, open a folder or file, create a Word doc, check running apps, or close an app. "
+            "WHEN NOT to use: For vague pronouns like 'open that' before checking list_files or clarifying. "
+            "Example: file_access(action='list_files', folder='downloads', sort='recent', limit=10) or file_access(action='search_files', query='resume')"
         ),
         parameters={
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["open", "create_doc", "list_apps", "close_app"]},
-                "path": {"type": "string"},
+                "action": {"type": "string", "enum": ["open", "open_folder", "list_files", "search_files", "create_doc", "list_apps", "close_app"]},
+                "path": {"type": "string", "description": "Full path or file name to open."},
+                "folder": {"type": "string", "description": "Named folder ('downloads', 'desktop', 'documents', 'pictures', 'videos', 'home') or safe path."},
+                "query": {"type": "string", "description": "Substring or filename filter for list_files / search_files."},
+                "sort": {"type": "string", "enum": ["recent", "name", "size"], "description": "Sort order for list_files (default: recent)."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50},
                 "file_name": {"type": "string"},
                 "topic": {"type": "string"},
                 "content": {"type": "string"},
@@ -330,9 +354,30 @@ def register_builtin_tools(
         },
         handler=handle_file_access,
         risk=RISK_LOW,
-        allowed_channels=("hud", "voice"),
+        allowed_channels=("hud", "voice", "whatsapp"),
         timeout_s=15.0,
         parallel_safe=False,
+        category="action",
+    ))
+
+    # 6b. device_info (companion PC hardware, battery, RAM & online status)
+    async def handle_device_info(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+        return await _call_cap("get_device_info", ctx, {})
+
+    registry.register(ToolSpec(
+        name="device_info",
+        description=(
+            "Fetch live hardware status from the connected Windows companion device: hostname, battery percentage/charging, memory usage, and uptime. "
+            "WHEN to use: When the user asks about their laptop's battery, RAM, uptime, specs, or whether it is online/charging. "
+            "WHEN NOT to use: When listing files/folders or launching applications (use file_access or open_apps_urls). "
+            "Example: device_info()"
+        ),
+        parameters={"type": "object", "properties": {}},
+        handler=handle_device_info,
+        risk=RISK_READ,
+        allowed_channels=("hud", "voice", "whatsapp"),
+        timeout_s=12.0,
+        parallel_safe=True,
         category="action",
     ))
 

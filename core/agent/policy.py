@@ -169,10 +169,18 @@ def evaluate_tool_risk(
             ),
         )
 
-    # Power control: lock is low-risk; shutdown/restart/sleep/hibernate require explicit confirm
+    # Power control: lock is low-risk (allowed across HUD/voice/WhatsApp when explicit & untainted);
+    # shutdown/restart/sleep/hibernate are blocked on WhatsApp and require explicit confirm elsewhere.
     if spec.name == "power_control":
         op = str(args.get("action") or "lock").strip().lower()
         if op in ("shutdown", "restart", "reboot", "hibernate", "sleep", "logoff"):
+            if chan == "whatsapp":
+                return RiskDecision(
+                    allowed=False,
+                    risk_level=RISK_CONFIRM,
+                    reason="channel_blocked",
+                    blocked_message=f"'power_control' ({op}) is disabled on the whatsapp channel for security.",
+                )
             if not confirmed:
                 return RiskDecision(
                     allowed=False,

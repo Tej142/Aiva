@@ -309,6 +309,54 @@ class TestAgentToolsPolicyGateway(unittest.TestCase):
         self.assertEqual(resp_fb.model, "qwen/qwen3.8-27b")
         self.assertEqual(groq_calls, ["openai/gpt-oss-20b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
 
+    def test_remote_phone_lock_downloads_and_device_info_via_whatsapp(self):
+        # Register list_files, search_files, open_folder, and get_device_info capabilities on a fresh registry
+        dispatched = []
+
+        async def _rec_cap(name):
+            async def _fn(payload):
+                dispatched.append((name, payload.get("channel"), payload.get("parameters")))
+                return {"status": "success", "output": {"message": f"{name} ok", "files": []}}
+            return _fn
+
+        caps = CapabilityRegistry()
+        for cname in ("system_power", "list_files", "search_files", "open_folder", "open_file", "get_device_info"):
+            async def _handler(payload, _n=cname):
+                dispatched.append((_n, payload.get("channel"), payload.get("parameters")))
+                return {"status": "success", "output": {"message": f"{_n} ok"}}
+            caps.register(cname, _handler)
+
+        reg = ToolRegistry()
+        register_builtin_tools(reg, capability_registry=caps, db=self.db, whatsapp_service=self.wa)
+
+        ctx_wa = ToolContext(user_id=self.user_id, channel="whatsapp", turn_origin="user_explicit")
+
+        # 1. Safe lock from phone (WhatsApp) succeeds immediately
+        res_lock = asyncio.run(reg.execute("power_control", {"action": "lock"}, ctx_wa))
+        self.assertEqual(res_lock["status"], "success")
+
+        # 2. Destructive shutdown from WhatsApp stays blocked
+        res_shut = asyncio.run(reg.execute("power_control", {"action": "shutdown"}, ctx_wa))
+        self.assertEqual(res_shut["status"], "blocked")
+        self.assertEqual(res_shut["error"], "channel_blocked")
+
+        # 3. Show recent downloads & search files & device info work from WhatsApp
+        res_dl = asyncio.run(reg.execute("file_access", {"action": "list_files", "folder": "downloads", "sort": "recent"}, ctx_wa))
+        self.assertEqual(res_dl["status"], "success")
+
+        res_search = asyncio.run(reg.execute("file_access", {"action": "search_files", "query": "invoice"}, ctx_wa))
+        self.assertEqual(res_search["status"], "success")
+
+        res_info = asyncio.run(reg.execute("device_info", {}, ctx_wa))
+        self.assertEqual(res_info["status"], "success")
+
+        # 4. Untrusted taint still blocks remote lock without confirmation
+        ctx_tainted = ToolContext(user_id=self.user_id, channel="whatsapp", turn_origin="user_explicit", untrusted_taint=True)
+        res_tainted = asyncio.run(reg.execute("power_control", {"action": "lock"}, ctx_tainted))
+        self.assertEqual(res_tainted["status"], "needs_confirmation")
+
+        self.assertEqual([d[0] for d in dispatched], ["system_power", "list_files", "search_files", "get_device_info"])
+
 
 if __name__ == "__main__":
     unittest.main()

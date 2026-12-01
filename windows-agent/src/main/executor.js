@@ -198,6 +198,17 @@ class DeviceActionExecutor {
         }
 
         case 'volume_set': {
+          if (params.delta !== undefined && params.level === undefined) {
+            const delta = Math.max(-100, Math.min(100, parseInt(params.delta, 10) || 10));
+            const steps = Math.max(1, Math.round(Math.abs(delta) / 2));
+            const keyChar = delta >= 0 ? 175 : 174;
+            const psScript = `(New-Object -ComObject WScript.Shell).SendKeys([char]${keyChar})*${steps}`;
+            await this._runPowerShell(psScript);
+            return {
+              status: 'success',
+              output: { message: `Volume ${delta >= 0 ? 'increased' : 'decreased'} by ${Math.abs(delta)}%.` }
+            };
+          }
           const level = Math.max(0, Math.min(100, parseInt(params.level || 50, 10)));
           const psScript = `(New-Object -ComObject WScript.Shell).SendKeys([char]174)*50; (New-Object -ComObject WScript.Shell).SendKeys([char]175)*${Math.floor(level / 2)}`;
           await this._runPowerShell(psScript);
@@ -271,28 +282,223 @@ class DeviceActionExecutor {
         }
 
         // -------------------------------------------------------------
-        // SYSTEM POWER & LOCK
+        // SYSTEM POWER, LOCK & HARDWARE TELEMETRY
         // -------------------------------------------------------------
         case 'lock_screen': {
-          // Destructive / sensitive confirmation
+          // Locking the workstation is non-destructive and must work remotely from phone/WhatsApp without blocking on a laptop popup
+          spawn('rundll32.exe', ['user32.dll,LockWorkStation'], { detached: true, stdio: 'ignore' }).unref();
+          return { status: 'success', output: { message: 'Laptop locked.' } };
+        }
+
+        case 'sleep':
+        case 'hibernate':
+        case 'restart':
+        case 'shutdown': {
           const confirmed = this.askUserConfirmation(
-            'Confirm Workstation Lock',
-            'AIVA requested to lock your computer workstation. Proceed?'
+            `Confirm ${action.toUpperCase()}`,
+            `AIVA requested to ${action} your computer. Proceed?`
           );
           if (!confirmed) {
-            return { status: 'denied', output: { message: 'Lock screen was declined by user.' } };
+            return { status: 'denied', output: { message: `Action '${action}' was declined by user.` } };
           }
+          if (action === 'shutdown') {
+            spawn('shutdown.exe', ['/s', '/t', '5'], { detached: true, stdio: 'ignore' }).unref();
+          } else if (action === 'restart') {
+            spawn('shutdown.exe', ['/r', '/t', '5'], { detached: true, stdio: 'ignore' }).unref();
+          } else {
+            await this._runPowerShell('rundll32.exe powrprof.dll,SetSuspendState 0,1,0');
+          }
+          return { status: 'success', output: { message: `Initiated ${action}.` } };
+        }
 
-          spawn('rundll32.exe', ['user32.dll,LockWorkStation'], { detached: true });
-          return { status: 'success', output: { message: 'Workstation locked.' } };
+        case 'get_device_info': {
+          let battery = null;
+          try {
+            const batRaw = await this._runPowerShell(
+              'Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1 EstimatedChargeRemaining, BatteryStatus | ConvertTo-Json -Compress'
+            );
+            if (batRaw && batRaw.startsWith('{')) {
+              const parsed = JSON.parse(batRaw);
+              battery = {
+                percent: parsed.EstimatedChargeRemaining ?? null,
+                charging: parsed.BatteryStatus === 2 || parsed.BatteryStatus === 6 || parsed.BatteryStatus === 7 || parsed.BatteryStatus === 8
+              };
+            }
+          } catch {}
+
+          const totalGb = +(os.totalmem() / (1024 ** 3)).toFixed(1);
+          const freeGb = +(os.freemem() / (1024 ** 3)).toFixed(1);
+          const usedGb = +(totalGb - freeGb).toFixed(1);
+          const uptimeHrs = +(os.uptime() / 3600).toFixed(1);
+          const batStr = battery && battery.percent !== null
+            ? `, Battery ${battery.percent}% (${battery.charging ? 'charging' : 'on battery'})`
+            : '';
+
+          return {
+            status: 'success',
+            output: {
+              hostname: os.hostname(),
+              platform: `${os.type()} ${os.release()} (${os.arch()})`,
+              uptime_hours: uptimeHrs,
+              cpu_cores: (os.cpus() || []).length,
+              memory_used_gb: usedGb,
+              memory_total_gb: totalGb,
+              battery,
+              message: `${os.hostname()}: RAM ${usedGb}/${totalGb} GB used, uptime ${uptimeHrs}h${batStr}.`
+            }
+          };
         }
 
         // -------------------------------------------------------------
         // FILES & FOLDERS
         // -------------------------------------------------------------
-        case 'open_file':
+        case 'list_files': {
+          const targetDir = this.perms.resolveSafeFolder(params.folder || params.path || 'downloads');
+          if (!targetDir || !fs.existsSync(targetDir)) {
+            return {
+              status: 'error',
+              output: { message: `Folder '${params.folder || params.path || 'downloads'}' is inaccessible or does not exist.` }
+            };
+          }
+          const sortBy = String(params.sort || 'recent').toLowerCase();
+          const query = String(params.query || '').trim().toLowerCase();
+          const includeDirs = params.include_dirs !== undefined ? Boolean(params.include_dirs) : true;
+          const limit = Math.max(1, Math.min(50, parseInt(params.limit || 15, 10)));
+
+          const entries = fs.readdirSync(targetDir, { withFileTypes: true });
+          const items = [];
+          for (const entry of entries) {
+            const fullPath = path.join(targetDir, entry.name);
+            if (this.perms.isSensitiveEntry(entry.name, fullPath)) continue;
+            const isDir = entry.isDirectory();
+            if (!includeDirs && isDir) continue;
+            if (query && !entry.name.toLowerCase().includes(query)) continue;
+            try {
+              const st = fs.statSync(fullPath);
+              items.push({
+                name: entry.name,
+                path: fullPath,
+                is_dir: isDir,
+                ext: isDir ? '' : path.extname(entry.name).toLowerCase(),
+                size_bytes: isDir ? 0 : st.size,
+                size_human: isDir ? 'folder' : this._formatBytes(st.size),
+                modified_ms: st.mtimeMs,
+                modified_iso: new Date(st.mtimeMs).toISOString()
+              });
+            } catch {}
+          }
+
+          if (sortBy === 'name') {
+            items.sort((a, b) => a.name.localeCompare(b.name));
+          } else if (sortBy === 'size') {
+            items.sort((a, b) => b.size_bytes - a.size_bytes);
+          } else {
+            items.sort((a, b) => b.modified_ms - a.modified_ms);
+          }
+
+          const sliced = items.slice(0, limit);
+          return {
+            status: 'success',
+            output: {
+              folder: targetDir,
+              total_matched: items.length,
+              files: sliced,
+              message: sliced.length
+                ? `Found ${items.length} item(s) in ${path.basename(targetDir)} (showing ${sliced.length}).`
+                : `No matching files found in ${path.basename(targetDir)}.`
+            }
+          };
+        }
+
+        case 'search_files': {
+          const query = String(params.query || '').trim().toLowerCase();
+          if (!query) {
+            return { status: 'error', output: { message: 'Provide a search query to locate files.' } };
+          }
+          const limit = Math.max(1, Math.min(40, parseInt(params.limit || 15, 10)));
+          const searchRoots = params.folder
+            ? [this.perms.resolveSafeFolder(params.folder)].filter(Boolean)
+            : ['downloads', 'desktop', 'documents'].map(f => this.perms.resolveSafeFolder(f)).filter(Boolean);
+
+          const matches = [];
+          const walk = (dirPath, depth) => {
+            if (depth > 2 || matches.length >= 120) return;
+            let entries = [];
+            try { entries = fs.readdirSync(dirPath, { withFileTypes: true }); } catch { return; }
+            for (const entry of entries) {
+              const fullPath = path.join(dirPath, entry.name);
+              if (this.perms.isSensitiveEntry(entry.name, fullPath)) continue;
+              const isDir = entry.isDirectory();
+              if (entry.name.toLowerCase().includes(query)) {
+                try {
+                  const st = fs.statSync(fullPath);
+                  matches.push({
+                    name: entry.name,
+                    path: fullPath,
+                    is_dir: isDir,
+                    ext: isDir ? '' : path.extname(entry.name).toLowerCase(),
+                    size_bytes: isDir ? 0 : st.size,
+                    size_human: isDir ? 'folder' : this._formatBytes(st.size),
+                    modified_ms: st.mtimeMs,
+                    modified_iso: new Date(st.mtimeMs).toISOString()
+                  });
+                } catch {}
+              }
+              if (isDir && depth < 2) {
+                walk(fullPath, depth + 1);
+              }
+            }
+          };
+
+          for (const root of searchRoots) {
+            if (fs.existsSync(root)) walk(root, 0);
+          }
+          matches.sort((a, b) => b.modified_ms - a.modified_ms);
+          const sliced = matches.slice(0, limit);
+          return {
+            status: 'success',
+            output: {
+              query: params.query,
+              total_matched: matches.length,
+              files: sliced,
+              message: sliced.length
+                ? `Found ${matches.length} matching item(s) for '${params.query}'.`
+                : `No files matching '${params.query}' were found in Downloads, Desktop, or Documents.`
+            }
+          };
+        }
+
         case 'open_folder': {
-          const targetPath = params.path || '';
+          const folderTarget = this.perms.resolveSafeFolder(params.folder || params.path || 'downloads');
+          if (!folderTarget || !fs.existsSync(folderTarget)) {
+            return {
+              status: 'denied',
+              output: {
+                message: 'Access to this folder is blocked or does not exist. Permitted folders: Downloads, Desktop, Documents, Pictures, Videos.'
+              }
+            };
+          }
+          await shell.openPath(folderTarget);
+          return { status: 'success', output: { path: folderTarget, message: `Opened folder: ${folderTarget}` } };
+        }
+
+        case 'open_file': {
+          let targetPath = String(params.path || params.file_name || '').trim();
+          if (!targetPath) {
+            return { status: 'error', output: { message: 'No file path or file name provided.' } };
+          }
+          if (!path.isAbsolute(targetPath)) {
+            const candidateDirs = params.folder
+              ? [this.perms.resolveSafeFolder(params.folder)].filter(Boolean)
+              : ['downloads', 'desktop', 'documents'].map(f => this.perms.resolveSafeFolder(f)).filter(Boolean);
+            for (const dir of candidateDirs) {
+              const candidate = path.join(dir, targetPath);
+              if (fs.existsSync(candidate)) {
+                targetPath = candidate;
+                break;
+              }
+            }
+          }
           if (!this.perms.isPathAllowed(targetPath)) {
             return {
               status: 'denied',
@@ -301,8 +507,14 @@ class DeviceActionExecutor {
               }
             };
           }
-          await shell.openPath(targetPath);
-          return { status: 'success', output: { message: `Opened: ${targetPath}` } };
+          if (!fs.existsSync(targetPath)) {
+            return { status: 'error', output: { message: `File not found: ${targetPath}` } };
+          }
+          const openErr = await shell.openPath(targetPath);
+          if (openErr) {
+            return { status: 'error', output: { message: `Could not open file: ${openErr}` } };
+          }
+          return { status: 'success', output: { path: targetPath, message: `Opened: ${path.basename(targetPath)}` } };
         }
 
         default:
@@ -317,6 +529,14 @@ class DeviceActionExecutor {
         output: { error: err.message, message: `Execution error: ${err.message}` }
       };
     }
+  }
+
+  _formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+    const val = bytes / (1024 ** idx);
+    return `${val >= 10 || idx === 0 ? Math.round(val) : val.toFixed(1)} ${units[idx]}`;
   }
 
   _runPowerShell(script) {
