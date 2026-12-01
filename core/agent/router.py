@@ -1,16 +1,184 @@
-"""Tiered query router (Tier 0 deterministic <10ms rules -> Tier 1 fast Groq -> Tier 2 Gemini/stronger)."""
+"""Model routing and LLM-driven UNDERSTAND classifier for AIVA's JARVIS loop.
 
-from dataclasses import dataclass
+`SmartModelRouter` replaces keyword/regex intent dispatch with one fast LLM call returning
+strict JSON (`intent`, `entities`, `complexity`, `needs_memory`, `needs_web`, `tools_needed`,
+`risk_tier`, `ambiguity`). `TieredRouter` remains exported solely for backward compatibility
+with legacy unit tests.
+"""
+
+from dataclasses import dataclass, field
 from datetime import datetime
+import json
 import re
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from core.agent.telemetry import log_agent
 
-# Keep strictly <= 15 high-precision single-step Tier 0 rules.
-# Compound ("... and ...", "... then ...") queries bypass Tier 0 for agent planning.
+# Legacy constant retained for backward-compatible unit tests
 TIER0_MAX_RULES = 15
+
+_VALID_COMPLEXITY = frozenset({"simple", "medium", "hard"})
+_VALID_AMBIGUITY = frozenset({"none", "low", "high"})
+
+
+@dataclass
+class UnderstandDecision:
+    """Structured output of Step 2 (UNDERSTAND)."""
+
+    intent: str = "general_query"
+    entities: List[str] = field(default_factory=list)
+    complexity: str = "simple"  # simple | medium | hard
+    needs_memory: bool = False
+    needs_web: bool = False
+    tools_needed: List[str] = field(default_factory=list)
+    risk_tier: int = 0
+    ambiguity: str = "none"  # none | low | high
+    escalate: bool = False
+    reason: str = ""
+    route_ms: float = 0.0
+    source: str = "llm"
+
+    @property
+    def tier(self) -> int:
+        return 2 if (self.complexity == "hard" or self.escalate) else 1
+
+
+def parse_understand_json(raw_text: str) -> UnderstandDecision:
+    """Parse strict JSON returned by the UNDERSTAND model, tolerating fenced JSON blocks."""
+    txt = (raw_text or "").strip()
+    if "```" in txt:
+        m_fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", txt, re.IGNORECASE)
+        if m_fence:
+            txt = m_fence.group(1).strip()
+    if not txt.startswith("{"):
+        m_obj = re.search(r"\{[\s\S]*\}", txt)
+        if m_obj:
+            txt = m_obj.group(0)
+
+    obj = json.loads(txt)
+    if not isinstance(obj, dict):
+        raise ValueError("UNDERSTAND output must be a JSON object")
+
+    complexity = str(obj.get("complexity") or "simple").strip().lower()
+    if complexity not in _VALID_COMPLEXITY:
+        complexity = "medium"
+
+    ambiguity = str(obj.get("ambiguity") or "none").strip().lower()
+    if ambiguity not in _VALID_AMBIGUITY:
+        ambiguity = "low"
+
+    try:
+        risk_tier = max(0, min(3, int(obj.get("risk_tier", 0))))
+    except (TypeError, ValueError):
+        risk_tier = 0
+
+    entities_raw = obj.get("entities") or []
+    entities = [str(e).strip() for e in entities_raw if str(e).strip()] if isinstance(entities_raw, list) else []
+
+    tools_raw = obj.get("tools_needed") or []
+    tools_needed = [str(t).strip() for t in tools_raw if str(t).strip()] if isinstance(tools_raw, list) else []
+
+    return UnderstandDecision(
+        intent=str(obj.get("intent") or "general_query").strip()[:120] or "general_query",
+        entities=entities[:10],
+        complexity=complexity,
+        needs_memory=bool(obj.get("needs_memory", False)),
+        needs_web=bool(obj.get("needs_web", False)),
+        tools_needed=tools_needed[:8],
+        risk_tier=risk_tier,
+        ambiguity=ambiguity,
+        escalate=bool(obj.get("escalate", False) or complexity == "hard"),
+        reason=str(obj.get("reason") or "").strip()[:160],
+        source="llm",
+    )
+
+
+class SmartModelRouter:
+    """Dynamic LLM-driven router replacing keyword/regex intent classification."""
+
+    _SYSTEM_PROMPT = (
+        "You are AIVA's fast UNDERSTAND classifier.\n"
+        "Analyze the user message against the available tools and output ONLY valid JSON matching:\n"
+        "{\n"
+        '  "intent": "short snake_case intent",\n'
+        '  "entities": ["people, apps, devices, topics mentioned"],\n'
+        '  "complexity": "simple" | "medium" | "hard",\n'
+        '  "needs_memory": true | false,\n'
+        '  "needs_web": true | false,\n'
+        '  "tools_needed": ["exact tool names from catalog, or []"],\n'
+        '  "risk_tier": 0 | 1 | 2 | 3,\n'
+        '  "ambiguity": "none" | "low" | "high",\n'
+        '  "escalate": false\n'
+        "}\n"
+        "Rules:\n"
+        "- No regex rules: interpret natural phrasing dynamically against the tool catalog.\n"
+        "- needs_memory=true for personal info, saved contacts/aliases ('dad', 'mom', 'my'), reminders, preferences, or 'forget/remember'.\n"
+        "- needs_memory=false for trivial math/general facts like 'what is 2+2' or 'capital of France'.\n"
+        "- needs_web=true ONLY for time-sensitive info (news, weather, prices, scores), unknown entities, or explicit web search.\n"
+        "- complexity='simple' for direct conversation or single tool calls; 'medium' for multi-tool sequences; 'hard' for deep synthesis or complex debugging.\n"
+        "- risk_tier: 0 read-only, 1 reversible local (open app/volume/play media), 2 outward/hard-to-undo (send WhatsApp, delete file, lock/restart), 3 destructive/sensitive (shutdown/wipe/credentials)."
+    )
+
+    async def understand(
+        self,
+        user_input: str,
+        *,
+        llm_gateway: Any,
+        tool_descriptions: List[Dict[str, Any]],
+        context_summary: Optional[Dict[str, Any]] = None,
+        timeout_s: Optional[float] = None,
+    ) -> UnderstandDecision:
+        t0 = time.perf_counter()
+        ctx_line = json.dumps(context_summary or {}, ensure_ascii=False)
+        catalog_line = json.dumps(tool_descriptions or [], ensure_ascii=False)
+        messages = [
+            {"role": "system", "content": self._SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    f"Context: {ctx_line}\n"
+                    f"Tools: {catalog_line}\n"
+                    f"Input: {user_input}"
+                ),
+            },
+        ]
+        try:
+            resp = await llm_gateway.understand(messages, timeout_s=timeout_s)
+            dec = parse_understand_json(getattr(resp, "text", "") or "")
+            # Clamp tools_needed to actually registered tool names
+            known_tools = {str(t.get("name")) for t in (tool_descriptions or []) if t.get("name")}
+            if known_tools:
+                dec.tools_needed = [t for t in dec.tools_needed if t in known_tools]
+            dec.route_ms = round((time.perf_counter() - t0) * 1000, 2)
+            log_agent(
+                "understand",
+                dec.route_ms,
+                "ok",
+                tier=dec.tier,
+                complexity=dec.complexity,
+                needs_memory=dec.needs_memory,
+                needs_web=dec.needs_web,
+            )
+            return dec
+        except Exception as err:
+            dur = round((time.perf_counter() - t0) * 1000, 2)
+            log_agent("understand", dur, "fallback", err=type(err).__name__)
+            return UnderstandDecision(
+                intent="general_query",
+                entities=[],
+                complexity="medium",
+                needs_memory=True,
+                needs_web=False,
+                tools_needed=[],
+                risk_tier=0,
+                ambiguity="low",
+                escalate=False,
+                reason=f"understand_fallback:{type(err).__name__}",
+                route_ms=dur,
+                source="fallback",
+            )
+
 
 _COMPOUND_RE = re.compile(r"\b(?:and\s+then|and|then|after\s+that|also)\b", re.IGNORECASE)
 _TIME_DATE_RE = re.compile(

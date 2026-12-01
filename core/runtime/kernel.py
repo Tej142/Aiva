@@ -20,7 +20,6 @@ from core.agents.agent_manager import AgentManager
 from core.agents.planner_agent import PlannerAgent
 from core.agents.observer_agent import ObserverAgent
 from core.agents.browser_agent import BrowserAgent
-from core.agents.memory_agent import MemoryAgent
 from core.agents.research_agent import ResearchAgent
 
 from core.interaction.input_handler import InputHandler
@@ -33,28 +32,12 @@ from services.mistral_service import MistralService
 from services.tavily_service import TavilyService
 from services.reasoning_service import ReasoningService
 
-from services.context_resolver_service import (
-    ContextResolverService
-)
-
 from services.conversation_service import (
     ConversationService
 )
 
-from services.intent_router_service import (
-    IntentRouterService
-)
-
-from services.task_pattern_service import (
-    TaskPatternService
-)
-
 from core.observation.workflow_observer import (
     WorkflowObserver
-)
-
-from services.intent_classifier_service import (
-    IntentClassifierService
 )
 
 from services.wake_word_service import (
@@ -187,59 +170,13 @@ class AIVAKernel:
         )
 
 
-        self.conversation_service = (
-            ConversationService()
-        )
+        self.conversation_service = ConversationService()
+        self.reasoning_service = ReasoningService(self.mistral_service)
 
-        self.intent_classifier_service = (
-            IntentClassifierService()
-        )
-
-        self.reasoning_service = (
-
-            ReasoningService(
-
-                self.mistral_service
-
-            )
-
-        )
-
-        # =====================================
-        # INTELLIGENCE ROUTING
-        # =====================================
-
-        self.intent_router_service = (
-
-            IntentRouterService(
-
-                intent_classifier_service=(
-                    self.intent_classifier_service
-                )
-
-            )
-
-        )
-
-        self.context_resolver_service = (
-
-            ContextResolverService(
-
-                self.memory_engine
-
-            )
-
-        )
-
-        self.task_pattern_service = (
-            TaskPatternService()
-        )
-
-        self.workflow_observer = (
-            WorkflowObserver(
-                self.event_bus,
-                self.task_pattern_service
-            )
+        self.workflow_observer = WorkflowObserver(
+            self.event_bus,
+            memory_engine=self.memory_engine,
+            get_active_user_id=lambda: getattr(self, "active_user_id", None),
         )
 
         self.wake_word_service = (
@@ -264,28 +201,13 @@ class AIVAKernel:
         # PLANNER AGENT
         # =====================================
 
-        self.planner_agent = (
-
-            PlannerAgent(
-
-                event_bus=self.event_bus,
-
-                state_manager=self.state,
-
-                memory_engine=self.memory_engine,
-
-                mistral_service=self.mistral_service,
-
-                reasoning_service=self.reasoning_service,
-
-                context_resolver_service=self.context_resolver_service,
-
-                task_pattern_service=self.task_pattern_service,
-
-                get_active_user_id=_get_uid,
-
-            )
-
+        self.planner_agent = PlannerAgent(
+            event_bus=self.event_bus,
+            state_manager=self.state,
+            memory_engine=self.memory_engine,
+            mistral_service=self.mistral_service,
+            reasoning_service=self.reasoning_service,
+            get_active_user_id=_get_uid,
         )
 
         # =====================================
@@ -327,73 +249,28 @@ class AIVAKernel:
         )
 
         # =====================================
-        # MEMORY AGENT
-        # =====================================
-
-        self.memory_agent = (
-
-            MemoryAgent(
-
-                event_bus=self.event_bus,
-
-                state_manager=self.state,
-
-                memory_engine=self.memory_engine,
-
-                get_active_user_id=_get_uid,
-
-            )
-
-        )
-
-        # =====================================
         # RESEARCH AGENT
         # =====================================
 
-        self.research_agent = (
-
-            ResearchAgent(
-
-                event_bus=self.event_bus,
-
-                state_manager=self.state,
-
-                memory_engine=self.memory_engine,
-
-                tavily_service=self.tavily_service,
-
-                mistral_service=self.mistral_service,
-
-                context_resolver_service=self.context_resolver_service,
-
-                get_active_user_id=_get_uid,
-
-            )
-
+        self.research_agent = ResearchAgent(
+            event_bus=self.event_bus,
+            state_manager=self.state,
+            memory_engine=self.memory_engine,
+            tavily_service=self.tavily_service,
+            mistral_service=self.mistral_service,
+            get_active_user_id=_get_uid,
         )
 
         # =====================================
         # INTERACTION LAYER
         # =====================================
 
-        self.input_handler = (
-
-            InputHandler(
-
-                event_bus=self.event_bus,
-
-                intent_router_service=self.intent_router_service,
-
-                conversation_service=self.conversation_service,
-
-                memory_engine=self.memory_engine,
-
-                context_resolver_service=self.context_resolver_service,
-
-                get_active_user_id=_get_uid,
-
-            )
-
+        self.input_handler = InputHandler(
+            event_bus=self.event_bus,
+            intent_router_service=None,
+            conversation_service=self.conversation_service,
+            memory_engine=self.memory_engine,
+            get_active_user_id=_get_uid,
         )
 
 
@@ -410,10 +287,8 @@ class AIVAKernel:
         )
 
     def set_active_user(self, user_id: Optional[str]):
-        """Binds the active user context across memory and task services."""
+        """Binds the active user context."""
         self.active_user_id = user_id
-        if hasattr(self, "task_pattern_service") and self.task_pattern_service:
-            self.task_pattern_service.active_user_id = user_id
 
     async def initialize_runtime(self):
         print(
@@ -437,11 +312,7 @@ class AIVAKernel:
             "workflow": self.workflow_engine,
             "dispatcher": self.action_dispatcher,
             "reasoning": self.reasoning_service,
-            "task_pattern": self.task_pattern_service,
-            "intent_classifier": self.intent_classifier_service,
-            "context_resolver": self.context_resolver_service,
-            "intent_router": self.intent_router_service,
-            "conversation": self.conversation_service
+            "conversation": self.conversation_service,
         }
 
         for name, service in services.items():
@@ -1005,7 +876,7 @@ class AIVAKernel:
             llm_gateway=self.llm_gateway,
             memory_engine=self.memory_engine,
             telemetry=self.telemetry,
-            task_pattern_service=self.task_pattern_service,
+            device_channel=getattr(self, "device_channel", None),
         )
         self.input_handler.agent_orchestrator = self.agent_orchestrator
 
@@ -1016,7 +887,6 @@ class AIVAKernel:
             self.planner_agent,
             self.observer_agent,
             self.browser_agent,
-            self.memory_agent,
             self.research_agent
         ]
 

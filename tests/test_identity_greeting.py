@@ -26,7 +26,6 @@ from core.memory.safety import (
 )
 from services.conversation_service import ConversationService
 from services.database_service import DatabaseService
-from services.intent_router_service import IntentRouterService
 
 
 class _FakeEventBus:
@@ -167,7 +166,7 @@ class TestIdentityGreetingFix(unittest.TestCase):
 
         handler = InputHandler(
             event_bus=_FakeEventBus(),
-            intent_router_service=IntentRouterService(),
+            intent_router_service=None,
             conversation_service=conv,
             memory_engine=engine,
         )
@@ -330,12 +329,11 @@ class TestIdentityGreetingFix(unittest.TestCase):
         db.create_user(uid_b, "b@example.com", name="Priya", onboarded=1)
         engine = self._track(db)
 
-        # Router handles valid "call me X" locally to `memory`, rejects temporal/action phrases
-        router = IntentRouterService()
-        self.assertEqual(asyncio.run(router.route("call me Sunny"))["route"], "memory")
-        self.assertEqual(asyncio.run(router.route("please address me as Captain"))["route"], "memory")
-        self.assertNotEqual(asyncio.run(router.route("call me back in 10 minutes"))["route"], "memory")
-        self.assertNotEqual(asyncio.run(router.route("call me tomorrow at 9am"))["route"], "memory")
+        # parse_call_me_command handles valid "call me X", rejects temporal/action phrases
+        self.assertEqual(parse_call_me_command("call me Sunny"), ("set", "Sunny"))
+        self.assertEqual(parse_call_me_command("please address me as Captain"), ("set", "Captain"))
+        self.assertIsNone(parse_call_me_command("call me back in 10 minutes"))
+        self.assertIsNone(parse_call_me_command("call me tomorrow at 9am"))
         self.assertIsNone(parse_call_me_command("call me later"))
 
         # Explicit "call me Sunny" updates preferred_name without mutating users.name

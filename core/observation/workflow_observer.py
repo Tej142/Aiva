@@ -5,9 +5,10 @@ logger = get_logger("WorkflowObserver")
 
 
 class WorkflowObserver:
-    def __init__(self, event_bus, task_pattern_service):
+    def __init__(self, event_bus, memory_engine=None, get_active_user_id=None):
         self.event_bus = event_bus
-        self.task_pattern_service = task_pattern_service
+        self.memory_engine = memory_engine
+        self.get_active_user_id = get_active_user_id
         self.running = False
         self.pending_workflows = {}  # workflow_id -> {goal, workflow_data}
 
@@ -50,28 +51,24 @@ class WorkflowObserver:
                 "goal": goal,
                 "workflow_data": {"workflow": nodes_list}
             }
-            # Also proactively learn / register pattern
-            try:
-                pid = self.task_pattern_service.learn_pattern(goal, {"workflow": nodes_list})
-                if pid:
-                    logger.info(f"[WorkflowObserver] Learned pattern '{pid}' for goal '{goal}'")
-            except Exception as e:
-                logger.warning(f"Failed to learn pattern: {e}")
 
     async def handle_workflow_completed(self, event):
-        """Reinforces learned pattern upon verified successful completion."""
+        """Record verified successful workflow in the procedures layer."""
         data = event.get("data", {})
         workflow_id = data.get("workflow_id")
 
         if workflow_id and workflow_id in self.pending_workflows:
             item = self.pending_workflows.pop(workflow_id)
             goal = item["goal"]
-            wdata = item["workflow_data"]
-            try:
-                pid = self.task_pattern_service.learn_pattern(goal, wdata)
-                logger.info(f"[WorkflowObserver] Confirmed successful execution for pattern '{pid}'")
-            except Exception as e:
-                logger.warning(f"Error reinforcing pattern: {e}")
+            nodes = item["workflow_data"].get("workflow") or []
+            uid = data.get("user_id") or (self.get_active_user_id() if self.get_active_user_id else None)
+            if self.memory_engine and uid and hasattr(self.memory_engine, "upsert_procedure"):
+                try:
+                    steps = [n.get("action") for n in nodes if isinstance(n, dict) and n.get("action")]
+                    if steps:
+                        self.memory_engine.upsert_procedure(uid, goal, steps)
+                except Exception as e:
+                    logger.warning(f"Error recording procedure: {e}")
 
     async def handle_goal_completed(self, event):
         pass

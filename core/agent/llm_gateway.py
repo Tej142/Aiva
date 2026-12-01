@@ -99,7 +99,7 @@ class LLMGateway:
 
     @classmethod
     def get_tier1_models(cls) -> List[str]:
-        raw = os.getenv("AIVA_TIER1_MODELS", "").strip()
+        raw = (os.getenv("AIVA_FAST_MODELS") or os.getenv("AIVA_TIER1_MODELS") or "").strip()
         if raw:
             models = [m.strip() for m in raw.split(",") if m.strip()]
             if models:
@@ -108,12 +108,36 @@ class LLMGateway:
 
     @classmethod
     def get_tier2_models(cls) -> List[str]:
-        raw = os.getenv("AIVA_TIER2_MODELS", "").strip()
+        raw = (os.getenv("AIVA_STRONG_MODELS") or os.getenv("AIVA_TIER2_MODELS") or "").strip()
         if raw:
             models = [m.strip() for m in raw.split(",") if m.strip()]
             if models:
                 return models
         return list(cls.TIER2_GEMINI_MODELS)
+
+    @classmethod
+    def get_provider_chain(cls, tier: int = 1) -> Tuple[str, ...]:
+        """Resolve .env-configured free-tier provider fallback chain."""
+        env_key = "AIVA_STRONG_PROVIDER_CHAIN" if tier >= 2 else "AIVA_FAST_PROVIDER_CHAIN"
+        raw = (os.getenv(env_key) or os.getenv("AIVA_PROVIDER_FALLBACK_CHAIN") or "").strip()
+        allowed = {"groq", "gemini", "mistral"}
+        if raw:
+            parsed = [p.strip().lower() for p in raw.split(",") if p.strip().lower() in allowed]
+            if parsed:
+                # Ensure any remaining configured providers still exist as late fallbacks
+                for rem in (("gemini", "groq", "mistral") if tier >= 2 else ("groq", "gemini", "mistral")):
+                    if rem not in parsed:
+                        parsed.append(rem)
+                return tuple(parsed)
+        return ("gemini", "groq", "mistral") if tier >= 2 else ("groq", "gemini", "mistral")
+
+    @classmethod
+    def get_understand_timeout_s(cls) -> float:
+        raw = os.getenv("AIVA_UNDERSTAND_TIMEOUT_S", "1.4").strip()
+        try:
+            return max(0.3, min(float(raw), 10.0))
+        except (ValueError, TypeError):
+            return 1.4
 
     @classmethod
     def get_tier1_reasoning(cls) -> str:
@@ -183,6 +207,28 @@ class LLMGateway:
             if asyncio.iscoroutine(res) or hasattr(res, "__await__"):
                 await res
 
+    async def understand(
+        self,
+        messages: List[Dict[str, Any]],
+        *,
+        timeout_s: Optional[float] = None,
+        max_tokens: int = 320,
+    ) -> LLMResponse:
+        """Fast <1.5s JSON classification call for Step 2 (UNDERSTAND)."""
+        eff_timeout = timeout_s if timeout_s is not None else self.get_understand_timeout_s()
+        return await self._dispatch_complete(
+            messages,
+            tools=None,
+            tier=1,
+            reasoning_effort="low",
+            stream=False,
+            on_delta=None,
+            temperature=0.05,
+            max_tokens=max_tokens,
+            timeout_s=eff_timeout,
+            response_format_json=True,
+        )
+
     async def complete(
         self,
         messages: List[Dict[str, Any]],
@@ -196,11 +242,36 @@ class LLMGateway:
         max_tokens: int = 1600,
         timeout_s: float = 20.0,
     ) -> LLMResponse:
-        """Execute a pooled chat/tool call using Tier 1 (fast Groq) or Tier 2 (Gemini/stronger)."""
-        if tier >= 2:
-            base_providers = ("gemini", "groq", "mistral")
-        else:
-            base_providers = ("groq", "gemini", "mistral")
+        """Execute a pooled chat/tool call using Tier 1 (fast) or Tier 2 (stronger)."""
+        return await self._dispatch_complete(
+            messages,
+            tools=tools,
+            tier=tier,
+            reasoning_effort=reasoning_effort,
+            stream=stream,
+            on_delta=on_delta,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout_s=timeout_s,
+            response_format_json=False,
+        )
+
+    async def _dispatch_complete(
+        self,
+        messages: List[Dict[str, Any]],
+        *,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tier: int = 1,
+        reasoning_effort: Optional[str] = None,
+        stream: bool = False,
+        on_delta: Optional[Callable[[str], Any]] = None,
+        temperature: float = 0.35,
+        max_tokens: int = 1600,
+        timeout_s: float = 20.0,
+        response_format_json: bool = False,
+    ) -> LLMResponse:
+        """Route completion across .env provider fallback chain with cooldowns and failover."""
+        base_providers = self.get_provider_chain(tier=tier)
 
         now_m = time.monotonic()
         with_keys = [
@@ -229,6 +300,7 @@ class LLMGateway:
                             on_delta=on_delta,
                             temperature=temperature,
                             max_tokens=max_tokens,
+                            response_format_json=response_format_json,
                         ),
                         timeout=timeout_s,
                     )
@@ -240,6 +312,7 @@ class LLMGateway:
                             stream=stream,
                             on_delta=on_delta,
                             temperature=temperature,
+                            response_format_json=response_format_json,
                         ),
                         timeout=timeout_s,
                     )
@@ -251,6 +324,7 @@ class LLMGateway:
                             stream=stream,
                             on_delta=on_delta,
                             temperature=temperature,
+                            response_format_json=response_format_json,
                         ),
                         timeout=timeout_s,
                     )
@@ -276,6 +350,7 @@ class LLMGateway:
         on_delta: Optional[Callable[[str], Any]],
         temperature: float,
         max_tokens: int,
+        response_format_json: bool = False,
     ) -> LLMResponse:
         t0 = time.perf_counter()
         n_keys = len(self.groq_keys)
@@ -303,6 +378,8 @@ class LLMGateway:
                     }
                     if "gpt-oss" in model:
                         kwargs["reasoning_effort"] = effort
+                    if response_format_json and not tools and not stream:
+                        kwargs["response_format"] = {"type": "json_object"}
                     if tools:
                         kwargs["tools"] = tools
                         kwargs["tool_choice"] = "auto"
@@ -415,6 +492,7 @@ class LLMGateway:
         stream: bool,
         on_delta: Optional[Callable[[str], Any]],
         temperature: float,
+        response_format_json: bool = False,
     ) -> LLMResponse:
         t0 = time.perf_counter()
         n_keys = len(self.gemini_keys)
@@ -442,6 +520,8 @@ class LLMGateway:
                             )
                         )
                 cfg_kw: Dict[str, Any] = {"temperature": temperature}
+                if response_format_json and not func_decls:
+                    cfg_kw["response_mime_type"] = "application/json"
                 if sys_parts:
                     cfg_kw["system_instruction"] = "\n\n".join(sys_parts)
                 if func_decls:
@@ -529,6 +609,7 @@ class LLMGateway:
         stream: bool,
         on_delta: Optional[Callable[[str], Any]],
         temperature: float,
+        response_format_json: bool = False,
     ) -> LLMResponse:
         t0 = time.perf_counter()
         n_keys = len(self.mistral_keys)
@@ -549,6 +630,8 @@ class LLMGateway:
                         "messages": messages,
                         "temperature": temperature,
                     }
+                    if response_format_json and not tools:
+                        kw["response_format"] = {"type": "json_object"}
                     if tools:
                         kw["tools"] = tools
                         kw["tool_choice"] = "auto"

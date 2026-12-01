@@ -140,31 +140,7 @@ class PlannerAgent(BaseAgent):
 
         uid = user_id or (self.get_active_user_id() if self.get_active_user_id else None)
         original_goal = goal
-
-        # =====================================
-        # CONTEXT RESOLUTION
-        # =====================================
-
         resolved_goal = goal
-
-        if self.context_resolver_service:
-
-            resolved_goal = (
-
-                self.context_resolver_service
-                .resolve(
-                    goal,
-                    user_id=uid,
-                )
-
-            )
-
-        if resolved_goal != original_goal:
-
-            print(
-                "[PlannerAgent] "
-                f"Context resolved: {resolved_goal}"
-            )
 
         # Check if the goal is an actionable task vs a pure knowledge question
         action_indicators = [
@@ -200,47 +176,44 @@ class PlannerAgent(BaseAgent):
                     return
 
         # =====================================
-        # LEARNED TASK PATTERN RECALL (<50ms)
+        # LEARNED PROCEDURAL MACRO RECALL (<50ms)
         # =====================================
-        if self.task_pattern_service:
-            pattern_match = self.task_pattern_service.match_pattern(resolved_goal)
-            if pattern_match and pattern_match.get("workflow"):
-                pattern_id = pattern_match.get("pattern_id")
-                print(f"\n[PlannerAgent] ⚡ Instant execution from learned pattern: '{pattern_id}'\n")
-
-                workflow = WorkflowGraph(
-                    workflow_id=f"workflow_{resolved_goal}",
-                    goal=resolved_goal,
-                    user_id=uid,
-                    channel=channel,
+        proc_match = (
+            self.memory_engine.match_procedure(uid, resolved_goal)
+            if self.memory_engine and uid and hasattr(self.memory_engine, "match_procedure")
+            else None
+        )
+        if proc_match and proc_match.get("steps") and isinstance(proc_match["steps"][0], dict):
+            workflow = WorkflowGraph(
+                workflow_id=f"workflow_{resolved_goal}",
+                goal=resolved_goal,
+                user_id=uid,
+                channel=channel,
+            )
+            for idx, item in enumerate(proc_match["steps"]):
+                node = WorkflowNode(
+                    node_id=item.get("node_id") or f"step_{idx+1}",
+                    action=item["action"],
+                    parameters=item.get("parameters", {}),
                 )
-
-                for item in pattern_match["workflow"]:
-                    node = WorkflowNode(
-                        node_id=item["node_id"],
-                        action=item["action"],
-                        parameters=item.get("parameters", {})
-                    )
-                    workflow.add_node(node)
-
-                for item in pattern_match["workflow"]:
-                    current_node = item["node_id"]
-                    for dependency in item.get("dependencies", []):
-                        workflow.connect_nodes(dependency, current_node)
-
-                await self.emit_event(
-                    "workflow.generated",
-                    {
-                        "goal": resolved_goal,
-                        "original_goal": original_goal,
-                        "user_id": uid,
-                        "channel": channel,
-                        "workflow": workflow,
-                        "raw_workflow_data": pattern_match,
-                        "source": "learned_pattern"
-                    }
-                )
-                return
+                workflow.add_node(node)
+            for idx, item in enumerate(proc_match["steps"]):
+                current_node = item.get("node_id") or f"step_{idx+1}"
+                for dependency in item.get("dependencies", []):
+                    workflow.connect_nodes(dependency, current_node)
+            await self.emit_event(
+                "workflow.generated",
+                {
+                    "goal": resolved_goal,
+                    "original_goal": original_goal,
+                    "user_id": uid,
+                    "channel": channel,
+                    "workflow": workflow,
+                    "raw_workflow_data": {"workflow": proc_match["steps"]},
+                    "source": "procedure",
+                },
+            )
+            return
 
         # =====================================
         # MISTRAL WORKFLOW PLANNING

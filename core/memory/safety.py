@@ -46,6 +46,8 @@ _API_KEY_PATTERNS = [
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._-]{16,}"),
     re.compile(r"(?i)\b(?:api[ _-]?key|access[ _-]?token|secret[ _-]?key|auth[ _-]?token)\s*(?:is|=|:)\s*['\"]?[^\s'\"]{8,}"),
+    re.compile(r"\b(?:GROQ|GEMINI|MISTRAL|TAVILY|BREVO|BRAVE|OPENAI|ANTHROPIC|WHATSAPP_BRIDGE)_[A-Z0-9_]*\s*=\s*['\"]?[^\s'\"]{6,}"),
+    re.compile(r"\b(?:JWT_SECRET|AIVA_ACCESS_PASSWORD(?:_HASH)?)\s*=\s*['\"]?[^\s'\"]{4,}"),
 ]
 
 _PASSWORD_PATTERNS = [

@@ -5,8 +5,23 @@ from dataclasses import dataclass, field
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from core.agent.policy import RISK_READ, evaluate_tool_risk
+from core.agent.policy import RISK_CONFIRM, RISK_LOW, RISK_READ, evaluate_tool_risk
 from core.agent.telemetry import log_agent
+
+RISK_DESTRUCTIVE = "destructive"
+
+_RISK_TO_TIER = {
+    RISK_READ: 0,
+    RISK_LOW: 1,
+    RISK_CONFIRM: 2,
+    RISK_DESTRUCTIVE: 3,
+}
+_TIER_TO_RISK = {
+    0: RISK_READ,
+    1: RISK_LOW,
+    2: RISK_CONFIRM,
+    3: RISK_CONFIRM,
+}
 
 
 class ToolValidationError(ValueError):
@@ -32,12 +47,23 @@ class ToolSpec:
     parameters: Dict[str, Any]
     handler: Callable[[Dict[str, Any], ToolContext], Awaitable[Dict[str, Any]]]
     risk: str = RISK_READ
+    risk_tier: Optional[int] = None
     allowed_channels: Tuple[str, ...] = ("hud", "voice", "whatsapp")
     timeout_s: float = 15.0
     untrusted_result: bool = False
     parallel_safe: bool = True
     category: str = "action"
     preflight: Optional[Callable[[Dict[str, Any], ToolContext], Optional[Dict[str, Any]]]] = None
+
+    def __post_init__(self) -> None:
+        if self.risk_tier is None:
+            self.risk_tier = int(_RISK_TO_TIER.get(str(self.risk).lower(), 0))
+        else:
+            self.risk_tier = max(0, min(3, int(self.risk_tier)))
+            if self.risk == RISK_READ and self.risk_tier != 0:
+                self.risk = _TIER_TO_RISK.get(self.risk_tier, RISK_READ)
+            elif self.risk_tier == 3 and self.risk != RISK_CONFIRM:
+                self.risk = RISK_CONFIRM
 
 
 _TYPE_MAP = {
@@ -116,8 +142,46 @@ class ToolRegistry:
     def __init__(self):
         self._tools: Dict[str, ToolSpec] = {}
 
-    def register(self, spec: ToolSpec) -> None:
+    def register(self, spec: ToolSpec) -> ToolSpec:
         self._tools[spec.name] = spec
+        return spec
+
+    def register_tool(
+        self,
+        *,
+        name: str,
+        description: str,
+        parameters: Dict[str, Any],
+        risk_tier: Optional[int] = None,
+        risk: str = RISK_READ,
+        allowed_channels: Tuple[str, ...] = ("hud", "voice", "whatsapp"),
+        timeout_s: float = 15.0,
+        untrusted_result: bool = False,
+        parallel_safe: bool = True,
+        category: str = "action",
+        preflight: Optional[Callable[[Dict[str, Any], ToolContext], Optional[Dict[str, Any]]]] = None,
+    ):
+        """Decorator allowing tools to self-register declaratively without editing the loop."""
+        def _decorator(fn: Callable[[Dict[str, Any], ToolContext], Awaitable[Dict[str, Any]]]):
+            self.register(
+                ToolSpec(
+                    name=name,
+                    description=description,
+                    parameters=parameters,
+                    handler=fn,
+                    risk=risk,
+                    risk_tier=risk_tier,
+                    allowed_channels=allowed_channels,
+                    timeout_s=timeout_s,
+                    untrusted_result=untrusted_result,
+                    parallel_safe=parallel_safe,
+                    category=category,
+                    preflight=preflight,
+                )
+            )
+            return fn
+
+        return _decorator
 
     def get(self, name: str) -> Optional[ToolSpec]:
         return self._tools.get(name)
@@ -130,6 +194,18 @@ class ToolRegistry:
             return list(self._tools.values())
         ch = channel.strip().lower()
         return [s for s in self._tools.values() if ch in s.allowed_channels]
+
+    def describe_for_understand(self, channel: str = "hud") -> List[Dict[str, Any]]:
+        """Compact tool catalog for the UNDERSTAND LLM router step."""
+        out: List[Dict[str, Any]] = []
+        for spec in self.list_specs(channel=channel):
+            out.append({
+                "name": spec.name,
+                "description": (spec.description or "").strip()[:160],
+                "risk_tier": int(spec.risk_tier if spec.risk_tier is not None else 0),
+                "category": spec.category,
+            })
+        return out
 
     def to_openai_tools(self, channel: str = "hud") -> List[Dict[str, Any]]:
         """Serialize channel-allowed tool specs as OpenAI/Groq/Mistral function schemas."""

@@ -20,7 +20,6 @@ from core.planning.workflow_graph import WorkflowGraph
 from core.planning.workflow_node import WorkflowNode
 from services.database_service import DatabaseService
 from services.outcome_reporter_service import OutcomeReporterService
-from services.task_pattern_service import TaskPatternService
 
 
 class TestResearchAndDelivery(unittest.TestCase):
@@ -175,49 +174,17 @@ class TestResearchAndDelivery(unittest.TestCase):
         self.assertEqual(len(wa_calls), 1)
         self.assertIn("Researched quantum", wa_calls[0][1])
 
-    def test_task_pattern_filtering_blocks_noisy_and_phone_patterns(self):
-        svc = TaskPatternService(memory_file=os.path.join(self.tmpdir, "none.json"), db=self.db)
-        svc.active_user_id = self.user_id
-
-        noisy = {
-            "id": "p_noisy_greet",
-            "template_goal": "hi open chrome",
-            "slots": [],
-            "workflow_template": [{"node_id": "s1", "action": "launch_app", "parameters": {"app_name": "chrome"}}],
-        }
-        hardcoded_wa = {
-            "id": "p_phone",
-            "template_goal": "send hello to 8639473796 in whatsapp",
-            "slots": [],
-            "workflow_template": [{"node_id": "s1", "action": "whatsapp_send", "parameters": {"contact": "8639473796", "message": "hello"}}],
-        }
-        clean_macro = {
-            "id": "p_clean",
-            "template_goal": "open chrome and search for {query}",
-            "slots": ["query"],
-            "workflow_template": [
-                {"node_id": "s1", "action": "launch_app", "parameters": {"app_name": "chrome"}},
-                {"node_id": "s2", "action": "open_url", "parameters": {"url": "https://www.google.com/search?q={query_encoded}"}},
-            ],
-            "examples": ["open chrome and search for aiva"],
-            "frequency": 4,
-        }
-
-        self.db.set_user_task_pattern(self.user_id, "p_noisy_greet", noisy)
-        self.db.set_user_task_pattern(self.user_id, "p_phone", hardcoded_wa)
-        self.db.set_user_task_pattern(self.user_id, "p_clean", clean_macro)
-
-        self.assertFalse(TaskPatternService.is_clean_pattern("p_noisy_greet", noisy))
-        self.assertFalse(TaskPatternService.is_clean_pattern("p_phone", hardcoded_wa))
-        self.assertTrue(TaskPatternService.is_clean_pattern("p_clean", clean_macro))
-
-        self.assertIsNone(svc.match_pattern("hi open chrome"))
-        self.assertIsNone(svc.match_pattern("send hello to 8639473796 in whatsapp"))
-        hints = svc.get_agent_hints("open chrome and search for python", user_id=self.user_id)
-        hint_ids = [h["pattern_id"] for h in hints]
-        self.assertIn("p_clean", hint_ids)
-        self.assertNotIn("p_noisy_greet", hint_ids)
-        self.assertNotIn("p_phone", hint_ids)
+    def test_procedural_routine_upsert_and_match_in_memory_engine(self):
+        self.engine.upsert_procedure(
+            self.user_id,
+            "good morning",
+            ["greet user", "check weather", "list unread reminders"],
+        )
+        matched = self.engine.match_procedure(self.user_id, "good morning aiva")
+        self.assertIsNotNone(matched)
+        self.assertEqual(matched["trigger_phrase"], "good morning")
+        self.assertEqual(len(matched["steps"]), 3)
+        self.assertIsNone(self.engine.match_procedure("other_user_x", "good morning"))
 
 
 if __name__ == "__main__":

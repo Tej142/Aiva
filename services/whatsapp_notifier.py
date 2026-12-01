@@ -347,18 +347,10 @@ class WhatsAppInboundNotifier:
                 (contact or {}).get("phone_e164") or "",
             )
             count = int(row.get("count") or 1)
-            latest_kind = str(row.get("latest_kind") or "text")
-            if count == 1 and latest_kind == "voice":
-                prompt_text = (
-                    f"New voice note from *{sname}* on WhatsApp.\n"
-                    f"Reply 'read' to transcribe and read it, or 'ignore' to skip."
-                )
+            if count <= 1:
+                prompt_text = f"Message from {sname}."
             else:
-                msg_word = "message" if count == 1 else "messages"
-                prompt_text = (
-                    f"You have {count} unread WhatsApp {msg_word} from *{sname}*.\n"
-                    f"Reply 'read' to read them, or 'ignore' to skip."
-                )
+                prompt_text = f"{count} messages from {sname}."
 
             scope_target = cid or sname
             res = await self.notify_user(

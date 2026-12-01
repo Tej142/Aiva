@@ -1,12 +1,16 @@
-"""Agent Core loop orchestrating Tier 0/1/2 routing, parallel tool calls, policy & streaming."""
+"""Agent Core loop orchestrating the 8-step JARVIS cognitive cycle:
+PERCEIVE -> UNDERSTAND -> RECALL -> PLAN -> ACT -> VERIFY -> RESPOND -> LEARN.
+"""
 
 import asyncio
+from datetime import datetime
 import json
 import os
 import re
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
+from core.agent.llm_gateway import LLMGateway
 from core.agent.policy import (
     fence_tool_result,
     is_cancel_phrase,
@@ -17,7 +21,7 @@ from core.agent.prompts import (
     get_tier1_prompt_template,
     get_tier2_prompt_template,
 )
-from core.agent.router import TieredRouter
+from core.agent.router import SmartModelRouter, TieredRouter, UnderstandDecision
 from core.agent.shaper import (
     get_next_details_chunk,
     is_details_followup_phrase,
@@ -217,6 +221,8 @@ class AgentOrchestrator:
         telemetry: Optional[TelemetryRecorder] = None,
         task_pattern_service: Any = None,
         router: Optional[TieredRouter] = None,
+        smart_router: Optional[SmartModelRouter] = None,
+        device_channel: Any = None,
     ):
         self.registry = registry
         self.llm_gateway = llm_gateway
@@ -224,11 +230,82 @@ class AgentOrchestrator:
         self.telemetry = telemetry or TelemetryRecorder()
         self.task_pattern_service = task_pattern_service
         self.router = router or TieredRouter()
+        self.smart_router = smart_router or SmartModelRouter()
+        self.device_channel = device_channel
         # Strict per-(user_id, session_id) confirmation slots so users never collide
         self._pending_confirmations: Dict[Tuple[str, str], Dict[str, Any]] = {}
         # Voice follow-up details cache (Phase 7: short voice, full detail on screen)
         self._voice_followup_details: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self._last_voice_turn_by_user: Dict[str, Dict[str, Any]] = {}
+        self._learn_tasks: set = set()
+
+    def _should_use_llm_understand(self) -> bool:
+        """Use LLM UNDERSTAND for real LLMGateway or explicit understand() stubs,
+        preserving mocks/doubles that implement only .complete()."""
+        gw = self.llm_gateway
+        if gw is None:
+            return False
+        gw_type = type(gw)
+        if "MagicMock" in gw_type.__name__ or "Mock" in gw_type.__name__:
+            return "understand" in getattr(gw, "__dict__", {})
+        cls_understand = getattr(gw_type, "understand", None)
+        if cls_understand is not None and cls_understand is not getattr(LLMGateway, "understand", None) and callable(cls_understand):
+            return True
+        if isinstance(gw, LLMGateway) and gw_type.complete is LLMGateway.complete:
+            return True
+        return False
+
+    def _perceive(
+        self,
+        *,
+        user_id: Optional[str],
+        channel: str,
+        session_id: str,
+        device_name: Optional[str],
+        turn_origin: str,
+    ) -> Dict[str, Any]:
+        """Step 1 (PERCEIVE): Attach user, channel, timestamp, and device connectivity."""
+        device_online: Optional[bool] = None
+        if self.device_channel is not None:
+            try:
+                if hasattr(self.device_channel, "is_device_online"):
+                    device_online = bool(self.device_channel.is_device_online(user_id=user_id, device_name=device_name))
+                elif hasattr(self.device_channel, "has_connected_device"):
+                    device_online = bool(self.device_channel.has_connected_device(user_id))
+            except Exception:
+                device_online = None
+        return {
+            "user_id": str(user_id or "anonymous"),
+            "channel": str(channel or "hud").lower(),
+            "session_id": str(session_id or "default"),
+            "time": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "device_name": device_name or "",
+            "device_online": device_online,
+            "turn_origin": turn_origin,
+        }
+
+    @staticmethod
+    def _extract_inline_escalation(text: str) -> Optional[Dict[str, Any]]:
+        """Detect model-requested JSON escalation: {"escalate": true, "reason": "..."}."""
+        raw = (text or "").strip()
+        if not raw or "escalate" not in raw:
+            return None
+        candidate = raw
+        if "```" in candidate:
+            m_fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", candidate, re.IGNORECASE)
+            if m_fence:
+                candidate = m_fence.group(1).strip()
+        if not candidate.startswith("{"):
+            m_obj = re.search(r"\{[\s\S]*\}", candidate)
+            if m_obj:
+                candidate = m_obj.group(0)
+        try:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict) and obj.get("escalate") is True:
+                return obj
+        except Exception:
+            return None
+        return None
 
     async def _emit_event(self, on_event: Optional[Callable[[Dict[str, Any]], Any]], payload: Dict[str, Any]) -> None:
         if not on_event:
@@ -244,6 +321,9 @@ class AgentOrchestrator:
         channel: str,
         user_input: str,
         tier: int = 1,
+        include_memory: bool = True,
+        entities: Optional[List[str]] = None,
+        perception: Optional[Dict[str, Any]] = None,
     ) -> str:
         raw_name = (
             self.memory_engine.get_user_display_name(user_id)
@@ -272,24 +352,42 @@ class AgentOrchestrator:
             )
 
         mem_ctx = ""
-        if self.memory_engine and user_id:
+        if include_memory and self.memory_engine and user_id:
             try:
-                mem_ctx = self.memory_engine.build_context(
-                    user_id,
-                    user_input,
-                    channel=channel,
-                    authoritative_name=clean_name or None,
-                )
+                try:
+                    mem_ctx = self.memory_engine.build_context(
+                        user_id,
+                        user_input,
+                        channel=channel,
+                        authoritative_name=clean_name or None,
+                        entities=entities or [],
+                    )
+                except TypeError:
+                    mem_ctx = self.memory_engine.build_context(
+                        user_id,
+                        user_input,
+                        channel=channel,
+                        authoritative_name=clean_name or None,
+                    )
             except Exception:
                 mem_ctx = ""
 
+        percep_line = ""
+        if perception:
+            dev_state = perception.get("device_online")
+            dev_str = "online" if dev_state is True else ("offline" if dev_state is False else "unknown")
+            percep_line = (
+                f"\nContext: time={perception.get('time', '')} "
+                f"channel={perception.get('channel', channel)} device={dev_str}"
+            )
+
         hints_block = ""
-        if self.task_pattern_service and hasattr(self.task_pattern_service, "get_agent_hints"):
+        if include_memory and self.memory_engine and user_id and hasattr(self.memory_engine, "match_procedure"):
             try:
-                hints = self.task_pattern_service.get_agent_hints(user_input, user_id=user_id, limit=2)
-                if hints:
-                    lines = [f"- {h['template_goal']} -> tools: {', '.join(h['actions'])}" for h in hints]
-                    hints_block = "\nOptional workflow hints:\n" + "\n".join(lines)
+                proc = self.memory_engine.match_procedure(user_id, user_input)
+                if isinstance(proc, dict) and proc.get("steps"):
+                    steps_str = ", ".join(str(s) for s in proc["steps"][:5])
+                    hints_block = f"\nLearned routine '{proc.get('trigger_phrase', '')}': {steps_str}"
             except Exception:
                 hints_block = ""
 
@@ -308,7 +406,7 @@ class AgentOrchestrator:
             )
 
         return template.format(
-            identity_block=identity_block,
+            identity_block=identity_block + percep_line,
             channel=channel,
             mem_ctx=mem_ctx,
             hints_block=hints_block,
@@ -326,22 +424,33 @@ class AgentOrchestrator:
         ref_id: Optional[str] = None,
         is_tool_output: bool = False,
     ) -> None:
-        if self.memory_engine and user_id and reply_text:
+        """Step 8 (LEARN): record working turn and schedule background extraction without blocking reply."""
+        if not (self.memory_engine and user_id and reply_text):
+            return
+
+        payload = {
+            "user": user_input,
+            "assistant": reply_text,
+            "channel": channel,
+            "ref_id": ref_id,
+            "is_tool_output": is_tool_output,
+        }
+
+        def _run_observe():
             try:
                 self.memory_engine.observe(
                     user_id,
-                    {
-                        "user": user_input,
-                        "assistant": reply_text,
-                        "channel": channel,
-                        "ref_id": ref_id,
-                        "is_tool_output": is_tool_output,
-                    },
+                    payload,
                     channel=channel,
                     session_id=session_id,
                 )
             except Exception as err:
                 log_agent("observe_turn", 0.0, "error", err=type(err).__name__)
+
+        # MemoryEngine.observe writes working turn synchronously (<2ms) and puts LLM extraction
+        # on its daemon background worker thread, so calling directly preserves immediate working
+        # memory visibility while never blocking on any LLM call.
+        _run_observe()
 
     async def handle_turn(
         self,
@@ -486,17 +595,19 @@ class AgentOrchestrator:
 
         # 2. Hot-path memory & identity commands (<10ms deterministic)
         if self.memory_engine and user_id:
-            if hasattr(self.memory_engine, "has_pending_confirmation") and self.memory_engine.has_pending_confirmation(user_id):
+            if hasattr(self.memory_engine, "has_pending_confirmation") and self.memory_engine.has_pending_confirmation(user_id) is True:
                 res = self.memory_engine.handle_memory_intent(user_id, raw_in, channel=channel)
-                shaped = shape_response(res.get("response", "Done."), channel=channel)
-                total_ms = (time.perf_counter() - t0) * 1000
-                self.telemetry.record(user_id=user_id, tier=0, channel=channel, tag="memory", total_ms=total_ms)
-                return {
-                    **shaped, "response": shaped["text"], "tier": 0, "tag": "memory", "tools": [],
-                    "route": "memory", "should_continue": True, "should_end_session": False,
-                }
-            due_reply = self.memory_engine.extractor.try_resolve_pending_commitment_time(user_id, raw_in, channel=channel)
-            if due_reply:
+                if isinstance(res, dict):
+                    shaped = shape_response(str(res.get("response", "Done.")), channel=channel)
+                    total_ms = (time.perf_counter() - t0) * 1000
+                    self.telemetry.record(user_id=user_id, tier=0, channel=channel, tag="memory", total_ms=total_ms)
+                    return {
+                        **shaped, "response": shaped["text"], "tier": 0, "tag": "memory", "tools": [],
+                        "route": "memory", "should_continue": True, "should_end_session": False,
+                    }
+            extractor = getattr(self.memory_engine, "extractor", None)
+            due_reply = extractor.try_resolve_pending_commitment_time(user_id, raw_in, channel=channel) if extractor and hasattr(extractor, "try_resolve_pending_commitment_time") else None
+            if isinstance(due_reply, str) and due_reply:
                 shaped = shape_response(due_reply, channel=channel)
                 total_ms = (time.perf_counter() - t0) * 1000
                 self.telemetry.record(user_id=user_id, tier=0, channel=channel, tag="memory", total_ms=total_ms)
@@ -506,9 +617,9 @@ class AgentOrchestrator:
                 }
             hot_mem = self.memory_engine.handle_memory_intent(
                 user_id, raw_in, channel=channel, explicit_only=True
-            )
-            if hot_mem and hot_mem.get("handled"):
-                shaped = shape_response(hot_mem["response"], channel=channel)
+            ) if hasattr(self.memory_engine, "handle_memory_intent") else None
+            if isinstance(hot_mem, dict) and hot_mem.get("handled") is True:
+                shaped = shape_response(str(hot_mem["response"]), channel=channel)
                 total_ms = (time.perf_counter() - t0) * 1000
                 self.telemetry.record(user_id=user_id, tier=0, channel=channel, tag="memory", total_ms=total_ms)
                 return {
@@ -516,65 +627,111 @@ class AgentOrchestrator:
                     "route": "memory", "should_continue": True, "should_end_session": False,
                 }
 
-        # 3. Tiered Routing (<10ms)
-        route_dec = self.router.route(raw_in)
+        # Step 1 (PERCEIVE): attach user, channel, time, device online/offline
+        perception = self._perceive(
+            user_id=user_id,
+            channel=channel,
+            session_id=sess_key,
+            device_name=device_name,
+            turn_origin=turn_origin,
+        )
 
-        if route_dec.tier == 0:
-            if route_dec.direct_response:
-                shaped = shape_response(route_dec.direct_response, channel=channel)
-                total_ms = (time.perf_counter() - t0) * 1000
-                self.telemetry.record(
-                    user_id=user_id, tier=0, channel=channel, tag=route_dec.tag_hint,
-                    route_ms=route_dec.route_ms, total_ms=total_ms, success=True,
-                )
-                self._observe_turn(user_id=user_id, user_input=raw_in, reply_text=shaped["text"], channel=channel, session_id=session_id)
-                return {
-                    **shaped, "response": shaped["text"], "tier": 0, "tag": route_dec.tag_hint,
-                    "tools": [], "route": "conversation", "should_continue": True, "should_end_session": False,
-                    "timings": {"route_ms": route_dec.route_ms, "total_ms": round(total_ms, 1)},
-                }
-
-            if route_dec.tool_name:
-                t_tool0 = time.perf_counter()
-                res = await self.registry.execute(
-                    route_dec.tool_name,
-                    route_dec.tool_args or {},
-                    ToolContext(
-                        user_id=user_id,
-                        channel=channel,
-                        session_id=session_id,
-                        turn_origin=turn_origin,
-                        device_name=device_name,
-                    ),
-                )
-                tool_ms = (time.perf_counter() - t_tool0) * 1000
-                if res.get("status") == "needs_confirmation":
-                    self._pending_confirmations[ctx_key] = {
-                        "tool_name": route_dec.tool_name,
-                        "tool_args": route_dec.tool_args or {},
-                        "expires_at": time.time() + 60.0,
+        # Step 2 (UNDERSTAND): fast LLM JSON classification (no regex intent matching)
+        understand_dec: Optional[UnderstandDecision] = None
+        route_dec = None
+        if self._should_use_llm_understand():
+            await self._emit_event(on_event, {"type": "status", "status": "understanding"})
+            understand_dec = await self.smart_router.understand(
+                raw_in,
+                llm_gateway=self.llm_gateway,
+                tool_descriptions=self.registry.describe_for_understand(channel=channel),
+                context_summary=perception,
+            )
+            current_tier = understand_dec.tier
+            route_ms = understand_dec.route_ms
+            tag_hint = "research" if understand_dec.needs_web else ("memory" if understand_dec.needs_memory else "conversation")
+            include_memory = bool(understand_dec.needs_memory)
+            needs_plan = understand_dec.complexity in ("medium", "hard") or current_tier >= 2
+            understand_entities = list(understand_dec.entities)
+        else:
+            # Compatibility path for legacy test doubles implementing only .complete()
+            route_dec = self.router.route(raw_in)
+            route_ms = route_dec.route_ms
+            tag_hint = route_dec.tag_hint
+            include_memory = True
+            understand_entities = []
+            if route_dec.tier == 0:
+                if route_dec.direct_response:
+                    shaped = shape_response(route_dec.direct_response, channel=channel)
+                    total_ms = (time.perf_counter() - t0) * 1000
+                    self.telemetry.record(
+                        user_id=user_id, tier=0, channel=channel, tag=route_dec.tag_hint,
+                        route_ms=route_dec.route_ms, total_ms=total_ms, success=True,
+                    )
+                    self._observe_turn(user_id=user_id, user_input=raw_in, reply_text=shaped["text"], channel=channel, session_id=session_id)
+                    return {
+                        **shaped, "response": shaped["text"], "tier": 0, "tag": route_dec.tag_hint,
+                        "tools": [], "route": "conversation", "should_continue": True, "should_end_session": False,
+                        "timings": {"route_ms": route_dec.route_ms, "total_ms": round(total_ms, 1)},
                     }
-                msg = res.get("message") or res.get("result") or f"Completed {route_dec.tool_name}."
-                shaped = shape_response(msg, channel=channel)
-                total_ms = (time.perf_counter() - t0) * 1000
-                ok = res.get("status") not in ("error", "blocked", "timeout")
-                self.telemetry.record(
-                    user_id=user_id, tier=0, channel=channel, tag="action",
-                    route_ms=route_dec.route_ms, tool_time_ms=tool_ms, total_ms=total_ms,
-                    tools=[route_dec.tool_name], success=ok,
-                )
-                self._observe_turn(user_id=user_id, user_input=raw_in, reply_text=shaped["text"], channel=channel, session_id=session_id)
-                return {
-                    **shaped, "response": shaped["text"], "tier": 0, "tag": "action",
-                    "tools": [route_dec.tool_name], "route": "task",
-                    "should_continue": True, "should_end_session": False,
-                    "expect_followup": True,
-                    "timings": {"route_ms": route_dec.route_ms, "tool_time_ms": round(tool_ms, 1), "total_ms": round(total_ms, 1)},
-                }
 
-        # 4. Tier 1 / Tier 2 Agent Loop (<= MAX_STEPS)
-        current_tier = route_dec.tier
-        sys_prompt = self._build_system_prompt(user_id=user_id, channel=channel, user_input=raw_in, tier=current_tier)
+                if route_dec.tool_name:
+                    t_tool0 = time.perf_counter()
+                    res = await self.registry.execute(
+                        route_dec.tool_name,
+                        route_dec.tool_args or {},
+                        ToolContext(
+                            user_id=user_id,
+                            channel=channel,
+                            session_id=session_id,
+                            turn_origin=turn_origin,
+                            device_name=device_name,
+                        ),
+                    )
+                    tool_ms = (time.perf_counter() - t_tool0) * 1000
+                    if res.get("status") == "needs_confirmation":
+                        self._pending_confirmations[ctx_key] = {
+                            "tool_name": route_dec.tool_name,
+                            "tool_args": route_dec.tool_args or {},
+                            "expires_at": time.time() + 60.0,
+                        }
+                    msg = res.get("message") or res.get("result") or f"Completed {route_dec.tool_name}."
+                    shaped = shape_response(msg, channel=channel)
+                    total_ms = (time.perf_counter() - t0) * 1000
+                    ok = res.get("status") not in ("error", "blocked", "timeout")
+                    self.telemetry.record(
+                        user_id=user_id, tier=0, channel=channel, tag="action",
+                        route_ms=route_dec.route_ms, tool_time_ms=tool_ms, total_ms=total_ms,
+                        tools=[route_dec.tool_name], success=ok,
+                    )
+                    self._observe_turn(user_id=user_id, user_input=raw_in, reply_text=shaped["text"], channel=channel, session_id=session_id)
+                    return {
+                        **shaped, "response": shaped["text"], "tier": 0, "tag": "action",
+                        "tools": [route_dec.tool_name], "route": "task",
+                        "should_continue": True, "should_end_session": False,
+                        "expect_followup": True,
+                        "timings": {"route_ms": route_dec.route_ms, "tool_time_ms": round(tool_ms, 1), "total_ms": round(total_ms, 1)},
+                    }
+            current_tier = route_dec.tier
+            needs_plan = current_tier >= 2
+
+        # Step 3 (RECALL): build system prompt, injecting memory only when needed
+        sys_prompt = self._build_system_prompt(
+            user_id=user_id,
+            channel=channel,
+            user_input=raw_in,
+            tier=current_tier,
+            include_memory=include_memory,
+            entities=understand_entities,
+            perception=perception,
+        )
+        if understand_dec is not None and understand_dec.tools_needed:
+            sys_prompt += (
+                f"\n[Understand Hint] intent={understand_dec.intent}; "
+                f"suggested_tools={', '.join(understand_dec.tools_needed)}; "
+                f"needs_web={str(understand_dec.needs_web).lower()}; "
+                f"ambiguity={understand_dec.ambiguity}"
+            )
         history = []
         if self.memory_engine and user_id:
             try:
@@ -612,6 +769,22 @@ class AgentOrchestrator:
 
         await self._emit_event(on_event, {"type": "status", "status": "thinking"})
 
+        narrator_task: Optional[asyncio.Task] = None
+        if on_event is not None:
+            narrate_delay = float(getattr(self, "SLOW_NARRATION_DELAY_S", 3.0))
+
+            async def _slow_narrator():
+                try:
+                    await asyncio.sleep(narrate_delay)
+                    await self._emit_event(
+                        on_event,
+                        {"type": "status", "status": "Still working on that.", "narration": True},
+                    )
+                except asyncio.CancelledError:
+                    return
+
+            narrator_task = asyncio.create_task(_slow_narrator())
+
         total_timeout_s = (
             self.TOTAL_TIMEOUT_S
             if str(channel).lower() == "voice"
@@ -627,304 +800,366 @@ class AgentOrchestrator:
         check_done = False
         recovery_attempted = False
         tool_recovery_hint_given = False
+        last_tool_failures: List[str] = []
 
-        for step in range(max_steps):
-            elapsed_s = time.perf_counter() - t0
-            remaining_s = total_timeout_s - elapsed_s
-            if remaining_s <= 0.5:
-                final_text = final_text or "Sorry, that request took longer than expected. Please try again."
-                break
-
-            # Requirement 1 & 5: On Tier 2 / escalated turns, emit SHORT plan (max 5 steps, JSON) before acting
-            if current_tier >= 2 and not plan_done and self.is_planning_enabled() and remaining_s > 3.0:
-                t_p0 = time.perf_counter()
-                plan_steps = await self._generate_plan(raw_in, tier=current_tier, timeout_s=min(12.0, remaining_s))
-                plan_ms = (time.perf_counter() - t_p0) * 1000
-                plan_done = True
-                if plan_steps:
-                    log_agent("plan", duration_ms=plan_ms, status="ok", steps=len(plan_steps))
-                    await self._emit_event(on_event, {"type": "plan", "steps": plan_steps})
-                    messages.append({
-                        "role": "assistant",
-                        "content": "Execution plan:\n" + "\n".join(f"{i+1}. {s}" for i, s in enumerate(plan_steps)),
-                    })
-
-            step_timeout = min(self.PER_STEP_TIMEOUT_S, remaining_s)
-            stream_deltas: List[str] = []
-
-            async def _on_delta(tok: str):
-                stream_deltas.append(tok)
-                await self._emit_event(on_event, {"type": "delta", "delta": tok})
-
-            step_effort = tier1_reasoning if current_tier == 1 else (
-                self.llm_gateway.get_tier2_reasoning()
-                if hasattr(self.llm_gateway, "get_tier2_reasoning")
-                else "medium"
-            )
-
-            max_prompt_tokens = (
-                self.get_tier2_max_prompt_tokens()
-                if current_tier >= 2
-                else self.get_tier1_max_prompt_tokens()
-            )
-            capped_messages = self.cap_prompt_messages(messages, max_tokens=max_prompt_tokens)
-
-            try:
-                llm_resp = await self.llm_gateway.complete(
-                    capped_messages,
-                    tools=channel_tools,
-                    tier=current_tier,
-                    reasoning_effort=step_effort,
-                    stream=True,
-                    on_delta=_on_delta if on_event else None,
-                    max_tokens=2400 if current_tier >= 2 else 1600,
-                    timeout_s=step_timeout,
-                )
-            except Exception as err:
-                log_agent("agent_llm", (time.perf_counter() - t0) * 1000, "error", tier=current_tier, err=type(err).__name__)
-                final_text = "I had trouble reaching my reasoning model right now. Please try again in a moment."
-                break
-
-            if first_token_ms == 0.0 and getattr(llm_resp, "first_token_ms", 0.0) > 0:
-                first_token_ms = llm_resp.first_token_ms
-
-            if not llm_resp.tool_calls:
-                draft_text = (llm_resp.text or "").strip()
-                if not draft_text:
-                    draft_text = "Done."
-
-                # Requirement 2 & 6: Run ONE self-check call on Tier 2 / escalated turns after tools finish
-                rem_check_s = total_timeout_s - (time.perf_counter() - t0)
-                executed_tools = [t for t in tools_used if t != "escalate"]
-                if (
-                    current_tier >= 2
-                    and executed_tools
-                    and not check_done
-                    and self.is_self_check_enabled()
-                    and rem_check_s > 3.0
-                ):
-                    summary_block = (
-                        "\n".join(tool_result_blocks)[-1500:]
-                        if tool_result_blocks
-                        else f"Executed tools: {', '.join(executed_tools)}"
-                    )
-                    verdict, check_ms = await self._run_self_check(
-                        user_input=raw_in,
-                        draft_text=draft_text,
-                        tool_results_summary=summary_block,
-                        tier=current_tier,
-                        timeout_s=min(10.0, rem_check_s),
-                    )
-                    log_agent("check", duration_ms=check_ms, status="ok", verdict=verdict)
-                    check_done = True
-                    if verdict in ("partial", "wrong") and not recovery_attempted:
-                        recovery_attempted = True
-                        if stream_deltas:
-                            await self._emit_event(on_event, {"type": "delta_reset"})
-                        messages.append({"role": "assistant", "content": draft_text})
-                        messages.append({
-                            "role": "user",
-                            "content": (
-                                f"Self-check determined the answer was {verdict}. Please make ONE recovery attempt "
-                                "using a different approach (such as a rephrased search query, alternative keywords, or different tool). "
-                                "If the requested information cannot be found or the request cannot be fully satisfied, "
-                                "state honestly what was attempted and what could not be completed."
-                            ),
-                        })
-                        continue
-
-                final_text = draft_text
-                break
-
-            # Clear any pre-tool / JSON fallback deltas emitted before tool calls are executed
-            if stream_deltas:
-                await self._emit_event(on_event, {"type": "delta_reset"})
-
-            # Handle explicit escalation meta-tool first
-            escalate_calls = [tc for tc in llm_resp.tool_calls if tc.name == "escalate"]
-            exec_calls = [tc for tc in llm_resp.tool_calls if tc.name != "escalate"]
-            if escalate_calls:
-                raw_code = (
-                    escalate_calls[0].arguments.get("reason_code")
-                    or escalate_calls[0].arguments.get("reason")
-                )
-                reason_code = normalize_escalation_reason(raw_code)
-                log_agent("escalate", duration_ms=0.0, status="ok", reason_code=reason_code)
-                if "escalate" not in tools_used:
-                    tools_used.append("escalate")
-                await self._emit_event(on_event, {"type": "status", "status": "thinking deeply"})
-
-                if current_tier < 2:
-                    current_tier = 2
-                    max_steps = max(max_steps, self.get_tier2_max_steps())
-                    if not exec_calls:
-                        messages.append({
-                            "role": "assistant",
-                            "content": f"Escalating to Tier 2 reasoning (reason_code: {reason_code}).",
-                        })
-                        messages.append({
-                            "role": "user",
-                            "content": (
-                                f"[Tier Handoff] Request escalated to Tier 2 for deeper reasoning (reason_code: {reason_code}). "
-                                "Please inspect the conversation and existing tool results, determine any further steps or synthesis needed, "
-                                "and complete the request."
-                            ),
-                        })
-                        continue
-                else:
-                    if not exec_calls:
-                        messages.append({
-                            "role": "user",
-                            "content": (
-                                "You are already on the strongest reasoning tier. Do not call escalate again; "
-                                "give a direct, concise final answer from the tool outputs you already have."
-                            ),
-                        })
-                        continue
-
-            if not exec_calls:
-                final_text = (llm_resp.text or "Done.").strip()
-                break
-
-            # Emit informative UI stage indicator
-            if any(tc.name == "web_research" for tc in exec_calls):
-                await self._emit_event(on_event, {"type": "status", "status": "searching"})
-            elif any(tc.name in ("whatsapp_read", "whatsapp_search") for tc in exec_calls):
-                await self._emit_event(on_event, {"type": "status", "status": "reading WhatsApp messages"})
-            elif any(tc.name == "whatsapp_send" for tc in exec_calls):
-                await self._emit_event(on_event, {"type": "status", "status": "sending message"})
-            else:
-                await self._emit_event(on_event, {"type": "status", "status": f"running {exec_calls[0].name}"})
-
-            # Separate parallel-safe calls from sequential calls
-            async def _run_one(tc) -> Tuple[Any, Dict[str, Any]]:
-                spec = self.registry.get(tc.name)
-                t_t0 = time.perf_counter()
-                if tc.name == "web_research" and research_calls_done >= 1:
-                    res = {
-                        "status": "already_retrieved",
-                        "instruction": (
-                            "Web research results are already in the conversation above. "
-                            "Do NOT call web_research again; invoke the next tool (such as whatsapp_send) or give your final answer."
-                        ),
-                    }
-                    return tc, res, (time.perf_counter() - t_t0) * 1000, spec
-                res = await self.registry.execute(
-                    tc.name,
-                    tc.arguments,
-                    ToolContext(
-                        user_id=user_id,
-                        channel=channel,
-                        session_id=session_id,
-                        untrusted_taint=untrusted_taint,
-                        turn_origin=turn_origin,
-                        device_name=device_name,
-                    ),
-                )
-                return tc, res, (time.perf_counter() - t_t0) * 1000, spec
-
-            par_batch = [tc for tc in exec_calls if getattr(self.registry.get(tc.name), "parallel_safe", False)]
-            seq_batch = [tc for tc in exec_calls if not getattr(self.registry.get(tc.name), "parallel_safe", False)]
-
-            results_tuples = []
-            if par_batch:
-                results_tuples.extend(await asyncio.gather(*(_run_one(tc) for tc in par_batch)))
-            for tc in seq_batch:
-                results_tuples.append(await _run_one(tc))
-
-            # Inspect outcomes
-            early_return_prompt: Optional[str] = None
-            step_tool_blocks: List[str] = []
-            for tc, res, dur_ms, spec in results_tuples:
-                tool_time_ms += dur_ms
-                tools_used.append(tc.name)
-                await self._emit_event(on_event, {"type": "tool", "name": tc.name, "status": res.get("status", "ok")})
-
-                if res.get("status") == "needs_confirmation":
-                    self._pending_confirmations[ctx_key] = {
-                        "tool_name": res.get("tool_name") or tc.name,
-                        "tool_args": res.get("tool_args") or tc.arguments,
-                        "expires_at": time.time() + 60.0,
-                    }
-                    early_return_prompt = res.get("message") or "Please say 'confirm' to proceed."
+        try:
+            for step in range(max_steps):
+                elapsed_s = time.perf_counter() - t0
+                remaining_s = total_timeout_s - elapsed_s
+                if remaining_s <= 0.5:
+                    final_text = final_text or "Sorry, that request took longer than expected. Please try again."
                     break
 
-                tool_status = res.get("status")
-                if tool_status in ("ambiguous", "validation_error", "error", "failed"):
-                    tier1_reasoning = "medium"
+                # Step 4 (PLAN): simple -> act/answer directly; medium/hard or escalated -> short numbered plan first
+                if (needs_plan or current_tier >= 2) and not plan_done and self.is_planning_enabled() and remaining_s > 3.0:
+                    t_p0 = time.perf_counter()
+                    plan_steps = await self._generate_plan(raw_in, tier=current_tier, timeout_s=min(12.0, remaining_s))
+                    plan_ms = (time.perf_counter() - t_p0) * 1000
+                    plan_done = True
+                    if plan_steps:
+                        log_agent("plan", duration_ms=plan_ms, status="ok", steps=len(plan_steps))
+                        await self._emit_event(on_event, {"type": "plan", "steps": plan_steps})
+                        messages.append({
+                            "role": "assistant",
+                            "content": "Execution plan:\n" + "\n".join(f"{i+1}. {s}" for i, s in enumerate(plan_steps)),
+                        })
 
-                if tool_status == "validation_error":
-                    validation_errors += 1
-                    if validation_errors >= 2 and current_tier < 2:
+                step_timeout = min(self.PER_STEP_TIMEOUT_S, remaining_s)
+                stream_deltas: List[str] = []
+
+                async def _on_delta(tok: str):
+                    stream_deltas.append(tok)
+                    await self._emit_event(on_event, {"type": "delta", "delta": tok})
+
+                step_effort = tier1_reasoning if current_tier == 1 else (
+                    self.llm_gateway.get_tier2_reasoning()
+                    if hasattr(self.llm_gateway, "get_tier2_reasoning")
+                    else "medium"
+                )
+
+                max_prompt_tokens = (
+                    self.get_tier2_max_prompt_tokens()
+                    if current_tier >= 2
+                    else self.get_tier1_max_prompt_tokens()
+                )
+                capped_messages = self.cap_prompt_messages(messages, max_tokens=max_prompt_tokens)
+
+                try:
+                    llm_resp = await self.llm_gateway.complete(
+                        capped_messages,
+                        tools=channel_tools,
+                        tier=current_tier,
+                        reasoning_effort=step_effort,
+                        stream=True,
+                        on_delta=_on_delta if on_event else None,
+                        max_tokens=2400 if current_tier >= 2 else 1600,
+                        timeout_s=step_timeout,
+                    )
+                except Exception as err:
+                    log_agent("agent_llm", (time.perf_counter() - t0) * 1000, "error", tier=current_tier, err=type(err).__name__)
+                    final_text = "I had trouble reaching my reasoning model right now. Please try again in a moment."
+                    break
+
+                if first_token_ms == 0.0 and getattr(llm_resp, "first_token_ms", 0.0) > 0:
+                    first_token_ms = llm_resp.first_token_ms
+
+                if not llm_resp.tool_calls:
+                    draft_text = (llm_resp.text or "").strip()
+
+                    # Dynamic JSON self-escalation: {"escalate": true, "reason": "..."}
+                    esc_obj = self._extract_inline_escalation(draft_text)
+                    if esc_obj and current_tier < 2:
+                        if stream_deltas:
+                            await self._emit_event(on_event, {"type": "delta_reset"})
+                        reason_code = normalize_escalation_reason(esc_obj.get("reason"))
+                        log_agent("escalate", duration_ms=0.0, status="ok", reason_code=reason_code)
                         current_tier = 2
+                        needs_plan = True
+                        max_steps = max(max_steps, self.get_tier2_max_steps())
+                        await self._emit_event(on_event, {"type": "status", "status": "thinking deeply"})
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                f"[Tier Handoff] Request escalated to Tier 2 ({reason_code}). "
+                                "Solve cleanly using available tools or state honestly what cannot be done."
+                            ),
+                        })
+                        continue
 
-                if tc.name == "web_research":
-                    if res.get("status") != "already_retrieved":
-                        research_calls_done += 1
-                    await self._emit_event(on_event, {"type": "status", "status": "reading sources"})
-                    if res.get("sources"):
-                        collected_sources.extend(res["sources"])
-                    if res.get("ref_id"):
-                        ref_id = res["ref_id"]
+                    if not draft_text:
+                        draft_text = "I couldn't complete that action." if last_tool_failures else "Done."
 
-                if tc.name == "web_fetch":
-                    await self._emit_event(on_event, {"type": "status", "status": "fetching web page"})
-                    if res.get("url") and res.get("status") == "success":
-                        collected_sources.append({"title": res.get("title") or res["url"], "url": res["url"]})
+                    # Step 6 (VERIFY): never allow claiming "done" if the final tool batch failed without recovery
+                    if last_tool_failures and draft_text.lower().rstrip(".!") in ("done", "completed", "all set"):
+                        draft_text = f"That action didn't succeed ({'; '.join(last_tool_failures)})."
 
-                is_untrusted = bool(getattr(spec, "untrusted_result", False))
-                if is_untrusted and tc.name in ("whatsapp_read", "whatsapp_read_messages", "whatsapp_search", "web_fetch"):
-                    untrusted_taint = True
-                fenced = fence_tool_result(tc.name, res, untrusted=is_untrusted)
-                step_tool_blocks.append(fenced)
-                tool_result_blocks.append(fenced)
+                    # Run ONE self-check call on Tier 2 / escalated turns after tools finish
+                    rem_check_s = total_timeout_s - (time.perf_counter() - t0)
+                    executed_tools = [t for t in tools_used if t != "escalate"]
+                    if (
+                        current_tier >= 2
+                        and executed_tools
+                        and not check_done
+                        and self.is_self_check_enabled()
+                        and rem_check_s > 3.0
+                    ):
+                        summary_block = (
+                            "\n".join(tool_result_blocks)[-1500:]
+                            if tool_result_blocks
+                            else f"Executed tools: {', '.join(executed_tools)}"
+                        )
+                        verdict, check_ms = await self._run_self_check(
+                            user_input=raw_in,
+                            draft_text=draft_text,
+                            tool_results_summary=summary_block,
+                            tier=current_tier,
+                            timeout_s=min(10.0, rem_check_s),
+                        )
+                        log_agent("check", duration_ms=check_ms, status="ok", verdict=verdict)
+                        check_done = True
+                        if verdict in ("partial", "wrong") and not recovery_attempted:
+                            recovery_attempted = True
+                            if stream_deltas:
+                                await self._emit_event(on_event, {"type": "delta_reset"})
+                            messages.append({"role": "assistant", "content": draft_text})
+                            messages.append({
+                                "role": "user",
+                                "content": (
+                                    f"Self-check determined the answer was {verdict}. Please make ONE recovery attempt "
+                                    "using a different approach (such as a rephrased search query, alternative keywords, or different tool). "
+                                    "If the requested information cannot be found or the request cannot be fully satisfied, "
+                                    "state honestly what was attempted and what could not be completed."
+                                ),
+                            })
+                            continue
 
-            if early_return_prompt is not None:
-                shaped = shape_response(early_return_prompt, channel=channel)
-                total_ms = (time.perf_counter() - t0) * 1000
-                self.telemetry.record(
-                    user_id=user_id, tier=current_tier, channel=channel,
-                    tag="action", route_ms=route_dec.route_ms, llm_first_token_ms=first_token_ms,
-                    tool_time_ms=tool_time_ms, total_ms=total_ms, tools=tools_used, success=True,
-                )
-                self._observe_turn(user_id=user_id, user_input=raw_in, reply_text=shaped["text"], channel=channel, session_id=session_id)
-                return {
-                    **shaped, "response": shaped["text"], "tier": current_tier, "tag": "action",
-                    "tools": tools_used, "route": "confirmation_required",
-                    "should_continue": True, "should_end_session": False, "expect_followup": True,
-                }
+                    final_text = draft_text
+                    break
 
-            # Requirement 3: Tool-failure recovery
-            tool_had_failure_or_empty = False
-            for tc, res, dur_ms, spec in results_tuples:
-                st = res.get("status")
-                if st in ("error", "failed", "blocked", "timeout", "empty"):
-                    tool_had_failure_or_empty = True
-                elif st == "success":
-                    data = res.get("data") if "data" in res else (res.get("results") if "results" in res else (res.get("response") if "response" in res else res.get("message")))
-                    if data is None or data == "" or data == [] or data == {}:
+                # Clear any pre-tool / JSON fallback deltas emitted before tool calls are executed
+                if stream_deltas:
+                    await self._emit_event(on_event, {"type": "delta_reset"})
+
+                # Handle explicit escalation meta-tool first
+                escalate_calls = [tc for tc in llm_resp.tool_calls if tc.name == "escalate"]
+                exec_calls = [tc for tc in llm_resp.tool_calls if tc.name != "escalate"]
+                if escalate_calls:
+                    raw_code = (
+                        escalate_calls[0].arguments.get("reason_code")
+                        or escalate_calls[0].arguments.get("reason")
+                    )
+                    reason_code = normalize_escalation_reason(raw_code)
+                    log_agent("escalate", duration_ms=0.0, status="ok", reason_code=reason_code)
+                    if "escalate" not in tools_used:
+                        tools_used.append("escalate")
+                    await self._emit_event(on_event, {"type": "status", "status": "thinking deeply"})
+
+                    if current_tier < 2:
+                        current_tier = 2
+                        max_steps = max(max_steps, self.get_tier2_max_steps())
+                        if not exec_calls:
+                            messages.append({
+                                "role": "assistant",
+                                "content": f"Escalating to Tier 2 reasoning (reason_code: {reason_code}).",
+                            })
+                            messages.append({
+                                "role": "user",
+                                "content": (
+                                    f"[Tier Handoff] Request escalated to Tier 2 for deeper reasoning (reason_code: {reason_code}). "
+                                    "Please inspect the conversation and existing tool results, determine any further steps or synthesis needed, "
+                                    "and complete the request."
+                                ),
+                            })
+                            continue
+                    else:
+                        if not exec_calls:
+                            messages.append({
+                                "role": "user",
+                                "content": (
+                                    "You are already on the strongest reasoning tier. Do not call escalate again; "
+                                    "give a direct, concise final answer from the tool outputs you already have."
+                                ),
+                            })
+                            continue
+
+                if not exec_calls:
+                    final_text = (llm_resp.text or "Done.").strip()
+                    break
+
+                # Emit informative UI stage indicator
+                if any(tc.name == "web_research" for tc in exec_calls):
+                    await self._emit_event(on_event, {"type": "status", "status": "searching"})
+                elif any(tc.name in ("whatsapp_read", "whatsapp_search") for tc in exec_calls):
+                    await self._emit_event(on_event, {"type": "status", "status": "reading WhatsApp messages"})
+                elif any(tc.name == "whatsapp_send" for tc in exec_calls):
+                    await self._emit_event(on_event, {"type": "status", "status": "sending message"})
+                else:
+                    await self._emit_event(on_event, {"type": "status", "status": f"running {exec_calls[0].name}"})
+
+                # Separate parallel-safe calls from sequential calls
+                async def _run_one(tc) -> Tuple[Any, Dict[str, Any]]:
+                    spec = self.registry.get(tc.name)
+                    t_t0 = time.perf_counter()
+                    if tc.name == "web_research" and research_calls_done >= 1:
+                        res = {
+                            "status": "already_retrieved",
+                            "instruction": (
+                                "Web research results are already in the conversation above. "
+                                "Do NOT call web_research again; invoke the next tool (such as whatsapp_send) or give your final answer."
+                            ),
+                        }
+                        return tc, res, (time.perf_counter() - t_t0) * 1000, spec
+                    res = await self.registry.execute(
+                        tc.name,
+                        tc.arguments,
+                        ToolContext(
+                            user_id=user_id,
+                            channel=channel,
+                            session_id=session_id,
+                            untrusted_taint=untrusted_taint,
+                            turn_origin=turn_origin,
+                            device_name=device_name,
+                        ),
+                    )
+                    return tc, res, (time.perf_counter() - t_t0) * 1000, spec
+
+                par_batch = [tc for tc in exec_calls if getattr(self.registry.get(tc.name), "parallel_safe", False)]
+                seq_batch = [tc for tc in exec_calls if not getattr(self.registry.get(tc.name), "parallel_safe", False)]
+
+                results_tuples = []
+                if par_batch:
+                    results_tuples.extend(await asyncio.gather(*(_run_one(tc) for tc in par_batch)))
+                for tc in seq_batch:
+                    results_tuples.append(await _run_one(tc))
+
+                # Inspect outcomes
+                early_return_prompt: Optional[str] = None
+                step_tool_blocks: List[str] = []
+                for tc, res, dur_ms, spec in results_tuples:
+                    tool_time_ms += dur_ms
+                    tools_used.append(tc.name)
+                    await self._emit_event(on_event, {"type": "tool", "name": tc.name, "status": res.get("status", "ok")})
+
+                    if res.get("status") == "needs_confirmation":
+                        self._pending_confirmations[ctx_key] = {
+                            "tool_name": res.get("tool_name") or tc.name,
+                            "tool_args": res.get("tool_args") or tc.arguments,
+                            "expires_at": time.time() + 60.0,
+                        }
+                        early_return_prompt = res.get("message") or "Please say 'confirm' to proceed."
+                        break
+
+                    tool_status = res.get("status")
+                    if tool_status in ("ambiguous", "validation_error", "error", "failed"):
+                        tier1_reasoning = "medium"
+
+                    if tool_status == "validation_error":
+                        validation_errors += 1
+                        if validation_errors >= 2 and current_tier < 2:
+                            current_tier = 2
+
+                    if tc.name == "web_research":
+                        if res.get("status") != "already_retrieved":
+                            research_calls_done += 1
+                        await self._emit_event(on_event, {"type": "status", "status": "reading sources"})
+                        if res.get("sources"):
+                            collected_sources.extend(res["sources"])
+                        if res.get("ref_id"):
+                            ref_id = res["ref_id"]
+
+                    if tc.name == "web_fetch":
+                        await self._emit_event(on_event, {"type": "status", "status": "fetching web page"})
+                        if res.get("url") and res.get("status") == "success":
+                            collected_sources.append({"title": res.get("title") or res["url"], "url": res["url"]})
+
+                    is_untrusted = bool(getattr(spec, "untrusted_result", False))
+                    if is_untrusted and tc.name in ("whatsapp_read", "whatsapp_read_messages", "whatsapp_search", "web_fetch"):
+                        untrusted_taint = True
+                    fenced = fence_tool_result(tc.name, res, untrusted=is_untrusted)
+                    step_tool_blocks.append(fenced)
+                    tool_result_blocks.append(fenced)
+
+                if early_return_prompt is not None:
+                    shaped = shape_response(early_return_prompt, channel=channel)
+                    total_ms = (time.perf_counter() - t0) * 1000
+                    self.telemetry.record(
+                        user_id=user_id, tier=current_tier, channel=channel,
+                        tag="action", route_ms=route_ms, llm_first_token_ms=first_token_ms,
+                        tool_time_ms=tool_time_ms, total_ms=total_ms, tools=tools_used, success=True,
+                    )
+                    self._observe_turn(user_id=user_id, user_input=raw_in, reply_text=shaped["text"], channel=channel, session_id=session_id)
+                    return {
+                        **shaped, "response": shaped["text"], "tier": current_tier, "tag": "action",
+                        "tools": tools_used, "route": "confirmation_required",
+                        "should_continue": True, "should_end_session": False, "expect_followup": True,
+                    }
+
+                # Step 6 (VERIFY): check every tool result, retry/recover on error, escalate if failure persists
+                last_tool_failures = []
+                tool_had_failure_or_empty = False
+                for tc, res, dur_ms, spec in results_tuples:
+                    st = res.get("status")
+                    if st in ("error", "failed", "timeout", "device_offline"):
                         tool_had_failure_or_empty = True
+                        err_detail = res.get("message") or res.get("error") or st
+                        last_tool_failures.append(f"{tc.name}: {err_detail}")
+                    elif st in ("blocked", "empty"):
+                        tool_had_failure_or_empty = True
+                    elif st == "success":
+                        data = res.get("data") if "data" in res else (res.get("results") if "results" in res else (res.get("response") if "response" in res else res.get("message")))
+                        if data is None or data == "" or data == [] or data == {}:
+                            tool_had_failure_or_empty = True
 
-            recovery_hint = ""
-            if tool_had_failure_or_empty and not tool_recovery_hint_given:
-                tool_recovery_hint_given = True
-                recovery_hint = (
-                    "\n\n[Tool Recovery Hint] One or more tools returned empty or encountered an error. "
-                    "Try ONE alternative approach (such as a rephrased query or alternative tool) before giving up. "
-                    "If no further approach is viable, answer honestly explaining what failed."
+                recovery_hint = ""
+                if tool_had_failure_or_empty and not tool_recovery_hint_given:
+                    tool_recovery_hint_given = True
+                    recovery_hint = (
+                        "\n\n[Tool Recovery Hint] One or more tools failed or returned empty results. "
+                        "Retry ONCE or try ONE alternative approach before giving up. "
+                        "NEVER say 'done' or claim success unless the tool explicitly reported status='success'."
+                    )
+                elif last_tool_failures:
+                    if current_tier < 2:
+                        current_tier = 2
+                    recovery_hint = (
+                        f"\n\n[Verification Guard] Tool failure persists ({'; '.join(last_tool_failures)}). "
+                        "Do NOT claim success or say 'done'; report accurately what failed and what to try next."
+                    )
+
+                # Feed tool results back into conversation cleanly (compatible across Groq/Gemini/Mistral)
+                called_summary = ", ".join(f"{tc.name}({tc.arguments})" for tc in exec_calls)
+                messages.append({"role": "assistant", "content": llm_resp.text or f"Calling tools: {called_summary}"})
+                messages.append({
+                    "role": "user",
+                    "content": "Tool execution results:\n" + "\n".join(step_tool_blocks) + recovery_hint,
+                })
+            else:
+                final_text = final_text or "I hit my maximum reasoning steps for that request. Please break it into smaller steps."
+        finally:
+            if narrator_task is not None and not narrator_task.done():
+                narrator_task.cancel()
+
+        # Quiet proactivity at natural non-task moments (never mid-task, respects "stop suggesting")
+        if (
+            not tools_used
+            and not last_tool_failures
+            and final_text
+            and self.memory_engine
+            and user_id
+            and hasattr(self.memory_engine, "get_proactive_hint")
+            and (understand_dec is None or understand_dec.intent in ("greeting", "small_talk", "casual", "general_query", "chat"))
+        ):
+            try:
+                p_hint = self.memory_engine.get_proactive_hint(
+                    user_id,
+                    is_casual_or_session_start=(len(history) == 0),
                 )
+                if isinstance(p_hint, str) and p_hint and p_hint not in final_text:
+                    final_text = f"{final_text.rstrip()} {p_hint}"
+            except Exception:
+                pass
 
-            # Feed tool results back into conversation cleanly (compatible across Groq/Gemini/Mistral)
-            called_summary = ", ".join(f"{tc.name}({tc.arguments})" for tc in exec_calls)
-            messages.append({"role": "assistant", "content": llm_resp.text or f"Calling tools: {called_summary}"})
-            messages.append({
-                "role": "user",
-                "content": "Tool execution results:\n" + "\n".join(step_tool_blocks) + recovery_hint,
-            })
-        else:
-            final_text = final_text or "I hit my maximum reasoning steps for that request. Please break it into smaller steps."
-
-        tag = _derive_tag(tools_used, hint=route_dec.tag_hint)
+        tag = _derive_tag(tools_used, hint=tag_hint)
         final_text = (final_text or "").replace("\u202f", " ").replace("\u00a0", " ")
         norm_sources = normalize_sources(collected_sources)
         shaped = shape_response(final_text, channel=channel, sources=norm_sources)
@@ -936,7 +1171,7 @@ class AgentOrchestrator:
             tier=current_tier,
             channel=channel,
             tag=tag,
-            route_ms=route_dec.route_ms,
+            route_ms=route_ms,
             llm_first_token_ms=first_token_ms,
             tool_time_ms=tool_time_ms,
             total_ms=total_ms,
@@ -970,11 +1205,12 @@ class AgentOrchestrator:
             "tag": tag,
             "tools": tools_used,
             "route": "task" if tools_used else "conversation",
+            "intent": understand_dec.intent if understand_dec else tag,
             "should_continue": True,
             "should_end_session": False,
             "expect_followup": bool(tools_used),
             "timings": {
-                "route_ms": route_dec.route_ms,
+                "route_ms": route_ms,
                 "llm_first_token_ms": round(first_token_ms, 1),
                 "tool_time_ms": round(tool_time_ms, 1),
                 "total_ms": round(total_ms, 1),

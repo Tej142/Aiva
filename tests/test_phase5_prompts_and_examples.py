@@ -110,7 +110,7 @@ class TestPhase5PromptsAndExamples(unittest.TestCase):
         )
 
         tools = registry.list_specs()
-        self.assertEqual(len(tools), 21, f"Expected 21 builtin tools (including web_fetch, calculate, and device_info), found {len(tools)}")
+        self.assertEqual(len(tools), 22, f"Expected 22 builtin tools (including web_fetch, calculate, device_info, and queue_device_action), found {len(tools)}")
 
         for tool in tools:
             desc = tool.description

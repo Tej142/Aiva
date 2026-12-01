@@ -232,14 +232,17 @@ class HybridRetriever:
         self,
         user_id: str,
         query: str,
-        top_k: int = 5,
+        top_k: int = 8,
         include_working: bool = False,
         use_embeddings: bool = True,
         embedding_timeout_s: Optional[float] = None,
         touch_access: bool = True,
         now: Optional[float] = None,
+        entities: Optional[List[str]] = None,
     ) -> List[MemoryItem]:
-        """Run hybrid retrieval (FTS5 + Entity + Vector) fused with RRF and composite scoring."""
+        """Hybrid search (top-20 embedding + top-20 FTS5 bm25 + entity match) ranked by:
+        score = 0.45*semantic + 0.20*keyword + 0.15*recency_decay + 0.20*importance (+ entity_boost).
+        """
         t0 = time.perf_counter()
         cur_now = now if now is not None else time.time()
         exclude_types = None if include_working else (MemoryType.WORKING.value,)
@@ -247,57 +250,75 @@ class HybridRetriever:
         if not query or not query.strip():
             return []
 
-        # 1. FTS5 search
-        fts_hits = self.store.search_fts(user_id, query, limit=30, exclude_types=exclude_types)
-        fts_list = [item for item, _ in fts_hits]
+        # 1. Top 20 FTS5 bm25 candidates (SQLite bm25 returns more-negative for stronger matches)
+        fts_hits = self.store.search_fts(user_id, query, limit=20, exclude_types=exclude_types)
+        kw_scores: Dict[str, float] = {}
+        by_id: Dict[str, MemoryItem] = {}
+        if fts_hits:
+            raw_bm = [1.0 / (1.0 + abs(float(sc))) for _, sc in fts_hits]
+            max_bm = max(raw_bm) or 1.0
+            for (item, _), bm_val in zip(fts_hits, raw_bm):
+                by_id[item.id] = item
+                kw_scores[item.id] = bm_val / max_bm
 
-        # 2. Entity & token-overlap search
-        entity_list = self._entity_search(user_id, query, include_working=include_working, limit=30)
+        # 2. Entity & alias matches
+        matched_entities = self.store.match_entities(user_id, query)
+        entity_terms = set(normalize_text(e) for e in (entities or []) if e)
+        for ent in matched_entities:
+            entity_terms.add(normalize_text(ent.get("name")))
+            for al in ent.get("aliases") or []:
+                if al:
+                    entity_terms.add(normalize_text(al))
 
-        # 3. Optional numpy cosine vector search (hard 300ms timeout)
-        vec_list: List[MemoryItem] = []
+        entity_list = self._entity_search(user_id, query, include_working=include_working, limit=20)
+        for idx, item in enumerate(entity_list):
+            by_id[item.id] = item
+            if item.id not in kw_scores:
+                kw_scores[item.id] = max(0.25, 0.75 * (1.0 - idx / max(1, len(entity_list))))
+
+        # 3. Top 20 embedding cosine similarity candidates
+        sem_scores: Dict[str, float] = {}
         if use_embeddings:
             vec_hits = self._vector_search(
                 user_id,
                 query,
                 include_working=include_working,
                 timeout_s=embedding_timeout_s,
-                limit=30,
+                limit=20,
             )
-            vec_list = [item for item, _ in vec_hits]
-
-        # Collect candidates & fuse ranks via Reciprocal Rank Fusion (RRF, k=60)
-        by_id: Dict[str, MemoryItem] = {}
-        rrf_scores: Dict[str, float] = {}
-        k_rrf = 60.0
-
-        for ranked_list in (fts_list, entity_list, vec_list):
-            if not ranked_list:
-                continue
-            for rank_idx, item in enumerate(ranked_list, start=1):
+            for item, sim in vec_hits:
                 by_id[item.id] = item
-                rrf_scores[item.id] = rrf_scores.get(item.id, 0.0) + (1.0 / (k_rrf + rank_idx))
+                sem_scores[item.id] = max(0.0, min(1.0, float(sim)))
 
         if not by_id:
             log_memory("retrieve", (time.perf_counter() - t0) * 1000, "empty", user_id=user_id)
             return []
 
-        max_rrf = max(rrf_scores.values()) or 1.0
         scored_items: List[MemoryItem] = []
         for mid, item in by_id.items():
-            relevance = rrf_scores[mid] / max_rrf
+            semantic = sem_scores.get(mid, 0.0)
+            keyword = kw_scores.get(mid, 0.0)
             age_days = max(0.0, (cur_now - float(item.last_accessed or item.created_at)) / 86400.0)
             recency_decay = math.exp(-age_days / 30.0)
             importance = max(0.0, min(1.0, float(item.importance)))
-            usage = min(1.0, math.log1p(max(0, int(item.access_count))) / math.log1p(20))
+
+            entity_boost = 0.0
+            if entity_terms:
+                hay_ents = {normalize_text(e) for e in (item.entities or []) if e}
+                hay_txt = normalize_text(item.content)
+                if (hay_ents & entity_terms) or any(
+                    t and re.search(rf"\b{re.escape(t)}\b", hay_txt) for t in entity_terms
+                ):
+                    entity_boost = 0.18
 
             composite = (
-                0.5 * relevance
-                + 0.2 * recency_decay
-                + 0.2 * importance
-                + 0.1 * usage
+                0.45 * semantic
+                + 0.20 * keyword
+                + 0.15 * recency_decay
+                + 0.20 * importance
+                + entity_boost
             )
-            item.relevance = relevance
+            item.relevance = max(semantic, keyword)
             item.score = composite
             scored_items.append(item)
 

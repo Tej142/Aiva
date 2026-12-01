@@ -103,6 +103,7 @@ class MemoryItem:
     superseded_by: Optional[str] = None
     expires_at: Optional[float] = None
     status: str = MemoryStatus.ACTIVE.value
+    embedding: Optional[bytes] = None
     # Transient ranking metadata (not persisted as columns)
     score: float = 0.0
     relevance: float = 0.0
@@ -140,6 +141,9 @@ class EntityItem:
     aliases: List[str] = field(default_factory=list)
     attributes: Dict[str, Any] = field(default_factory=dict)
     whatsapp_contact_id: Optional[str] = None
+    relation: str = ""
+    phone: str = ""
+    notes: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -150,6 +154,44 @@ class EntityItem:
             "aliases": self.aliases,
             "attributes": self.attributes,
             "whatsapp_contact_id": self.whatsapp_contact_id,
+            "relation": self.relation,
+            "phone": self.phone,
+            "notes": self.notes,
+        }
+
+
+@dataclass
+class EpisodeItem:
+    id: str
+    user_id: str
+    summary: str
+    embedding: Optional[bytes] = None
+    started_at: float = field(default_factory=time.time)
+    ended_at: float = field(default_factory=time.time)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "summary": self.summary,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+        }
+
+
+@dataclass
+class ProcedureItem:
+    id: str
+    user_id: str
+    trigger_phrase: str
+    steps: List[Any] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "trigger_phrase": self.trigger_phrase,
+            "steps": self.steps,
         }
 
 
@@ -223,6 +265,7 @@ class WorkingTurn:
 class MemorySettings:
     memory_enabled: bool = True
     learning_paused: bool = False
+    proactive_suggestions_enabled: bool = True
     quiet_hours_start: str = "23:00"
     quiet_hours_end: str = "07:00"
     morning_briefing_enabled: bool = False
@@ -239,6 +282,7 @@ class MemorySettings:
         return cls(
             memory_enabled=bool(data.get("memory_enabled", True)),
             learning_paused=bool(data.get("learning_paused", False)),
+            proactive_suggestions_enabled=bool(data.get("proactive_suggestions_enabled", True)),
             quiet_hours_start=str(data.get("quiet_hours_start", "23:00") or "23:00"),
             quiet_hours_end=str(data.get("quiet_hours_end", "07:00") or "07:00"),
             morning_briefing_enabled=bool(data.get("morning_briefing_enabled", False)),
@@ -250,6 +294,7 @@ class MemorySettings:
         return {
             "memory_enabled": self.memory_enabled,
             "learning_paused": self.learning_paused,
+            "proactive_suggestions_enabled": self.proactive_suggestions_enabled,
             "quiet_hours_start": self.quiet_hours_start,
             "quiet_hours_end": self.quiet_hours_end,
             "morning_briefing_enabled": self.morning_briefing_enabled,

@@ -693,7 +693,7 @@ class TestWhatsAppRBACAndAccess(unittest.TestCase):
         self.assertEqual(st_early["alerts_sent"], 0)  # still within 120s debounce
         st_due = asyncio.run(self.wa.notifier.flush_due_notifications(now_ts=now_t + 5140, now_dt=morning_dt))
         self.assertEqual(st_due["alerts_sent"], 1)
-        self.assertIn("2 unread WhatsApp messages from *Mom*", delivered_alerts[0][1])
+        self.assertIn("2 messages from Mom.", delivered_alerts[0][1])
 
         # Lazy voice transcription on explicit read + temp file cleanup + post-read /read receipt
         self.db.insert_whatsapp_inbox_message(

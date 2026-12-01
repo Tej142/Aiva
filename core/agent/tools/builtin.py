@@ -385,17 +385,30 @@ def register_builtin_tools(
     async def handle_web_research(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
         topic = args["query"].strip()
         force_refresh = bool(args.get("force_refresh", False))
+        fmt = str(args.get("format_for") or "").strip().lower() or None
         if research_agent is not None:
-            res = await research_agent.perform_research(topic, user_id=ctx.user_id, force_refresh=force_refresh)
+            try:
+                res = await research_agent.perform_research(
+                    topic,
+                    user_id=ctx.user_id,
+                    force_refresh=force_refresh,
+                    format_for=fmt,
+                )
+            except TypeError:
+                res = await research_agent.perform_research(
+                    topic,
+                    user_id=ctx.user_id,
+                    force_refresh=force_refresh,
+                )
             return res or {"status": "not_found", "message": f"No web results found for '{topic}'."}
         return await _call_cap("research", ctx, {"topic": topic, "force_refresh": force_refresh})
 
     registry.register(ToolSpec(
         name="web_research",
         description=(
-            "Search the web for up-to-date facts, news, documentation, prices, or sports updates and synthesize a referenced summary. "
-            "WHEN to use: When answering questions requiring current real-world information, documentation, sports scores, or news. "
-            "WHEN NOT to use: For simple factual recall (e.g. 'capital of Australia'), personal memory, or when search results are already in conversation. "
+            "Search the web for up-to-date facts, news, documentation, weather, prices, or sports scores and synthesize a referenced summary. "
+            "WHEN to use: Time-sensitive queries, unknown entities, or explicit web lookup. "
+            "WHEN NOT to use: Stable general knowledge (e.g. 'capital of France'), personal memory, or when search results are already in conversation. "
             "Example: web_research(query='latest python 3.12 release features')"
         ),
         parameters={
@@ -403,6 +416,7 @@ def register_builtin_tools(
             "properties": {
                 "query": {"type": "string", "description": "Search topic or question."},
                 "force_refresh": {"type": "boolean", "description": "Bypass recent knowledge cache if fresh search is requested."},
+                "format_for": {"type": "string", "enum": ["default", "whatsapp"], "description": "Use 'whatsapp' when the summary will be sent onward via WhatsApp."},
             },
             "required": ["query"],
         },
@@ -549,6 +563,7 @@ def register_builtin_tools(
         },
         handler=handle_wa_send,
         risk=RISK_LOW,
+        risk_tier=2,
         allowed_channels=("hud", "voice", "whatsapp"),
         timeout_s=15.0,
         parallel_safe=False,
@@ -1064,6 +1079,48 @@ def register_builtin_tools(
         untrusted_result=False,
         parallel_safe=True,
         category="action",
+    ))
+
+    # 16. queue_device_action (queue command when companion Windows PC is offline)
+    async def handle_queue_device_action(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+        err = _require_user(ctx)
+        if err:
+            return err
+        dc = getattr(kernel, "device_channel", None) if kernel is not None else None
+        if dc is None or not hasattr(dc, "queue_action"):
+            return {"status": "error", "error": "device_channel_unavailable", "message": "Device queue channel unavailable."}
+        action = str(args.get("action") or "").strip()
+        params = args.get("params") if isinstance(args.get("params"), dict) else {}
+        qid = dc.queue_action(ctx.user_id, action, params=params, target_device_name=ctx.device_name)
+        return {
+            "status": "success",
+            "queued_id": qid,
+            "message": f"Queued '{action}' to run automatically when your device reconnects.",
+        }
+
+    registry.register(ToolSpec(
+        name="queue_device_action",
+        description=(
+            "Queue a Windows device action (such as locking the screen or opening an app) when the device is offline so it runs automatically upon reconnect. "
+            "WHEN to use: After the device reports offline and the user asks or confirms to queue the action for when their PC comes back online. "
+            "WHEN NOT to use: When the device is currently online (execute the direct device tool instead). "
+            "Example: queue_device_action(action='system_power', params={'power_action': 'lock'})"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "description": "Device capability name to queue, e.g. 'system_power' or 'launch_app'."},
+                "params": {"type": "object", "description": "Parameters dict for the queued device action."},
+            },
+            "required": ["action"],
+        },
+        handler=handle_queue_device_action,
+        risk=RISK_LOW,
+        risk_tier=1,
+        allowed_channels=("hud", "voice", "whatsapp"),
+        timeout_s=5.0,
+        parallel_safe=False,
+        category="device",
     ))
 
     return registry

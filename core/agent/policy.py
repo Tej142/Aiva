@@ -246,6 +246,17 @@ def evaluate_tool_risk(
                 )
             return RiskDecision(allowed=True, risk_level=RISK_LOW)
 
+    base_risk_tier = int(getattr(spec, "risk_tier", 0) or 0)
+    if base_risk_tier >= 3 and not confirmed:
+        return RiskDecision(
+            allowed=False,
+            risk_level=RISK_CONFIRM,
+            requires_confirmation=True,
+            reason="tier3_destructive_confirmation",
+            action_label=spec.name,
+            confirmation_prompt=f"This is a destructive/sensitive action ({spec.name}). Say 'confirm' to proceed, or 'cancel' to abort.",
+        )
+
     base_risk = getattr(spec, "risk", RISK_READ)
     if base_risk == RISK_CONFIRM and not confirmed:
         return RiskDecision(

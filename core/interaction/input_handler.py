@@ -176,7 +176,11 @@ class InputHandler:
             if self.memory_engine and uid
             else []
         )
-        route_result = await self.intent_router_service.route(user_input, recent_context)
+        route_result = (
+            await self.intent_router_service.route(user_input, recent_context)
+            if self.intent_router_service is not None
+            else {"route": "conversation", "subtype": "chat"}
+        )
         route = route_result.get("route", "conversation")
         subtype = route_result.get("subtype")
 

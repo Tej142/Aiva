@@ -46,6 +46,106 @@ class DeviceChannel:
         self._channel_lock = threading.Lock()
         # Reference to background event loop for threadsafe future resolution
         self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self._ensure_queue_schema()
+
+    def _ensure_queue_schema(self) -> None:
+        try:
+            conn = self.db.get_connection()
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS queued_device_actions (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    params_json TEXT NOT NULL DEFAULT '{}',
+                    target_device_name TEXT,
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    created_at REAL NOT NULL,
+                    dispatched_at REAL
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_queued_dev_user ON queued_device_actions(user_id, status, created_at)"
+            )
+            conn.commit()
+        except Exception as err:
+            logger.warning(f"Failed initializing queued_device_actions table: {err}")
+
+    def queue_action(
+        self,
+        user_id: str,
+        action: str,
+        params: Optional[Dict[str, Any]] = None,
+        target_device_name: Optional[str] = None,
+    ) -> str:
+        """Persist an offline device action scoped strictly by user_id."""
+        qid = str(uuid.uuid4())
+        conn = self.db.get_connection()
+        conn.execute(
+            """
+            INSERT INTO queued_device_actions (id, user_id, action, params_json, target_device_name, status, created_at)
+            VALUES (?, ?, ?, ?, ?, 'queued', ?)
+            """,
+            (qid, user_id, action, json.dumps(params or {}), target_device_name, time.time()),
+        )
+        conn.commit()
+        return qid
+
+    def list_queued_actions(self, user_id: str) -> List[Dict[str, Any]]:
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            "SELECT * FROM queued_device_actions WHERE user_id = ? AND status = 'queued' ORDER BY created_at ASC",
+            (user_id,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["params"] = json.loads(d.get("params_json") or "{}")
+            except Exception:
+                d["params"] = {}
+            out.append(d)
+        return out
+
+    def flush_queued_actions(self, device_id: str, user_id: str, ws: Any = None, device_name: str = "") -> int:
+        """Dispatch any queued offline actions for this user once their device comes online."""
+        if not ws:
+            with self._channel_lock:
+                ws = self._connections.get(device_id)
+        if not ws:
+            return 0
+        pending = self.list_queued_actions(user_id)
+        if not pending:
+            return 0
+        conn = self.db.get_connection()
+        sent = 0
+        for row in pending:
+            target = (row.get("target_device_name") or "").strip().lower()
+            if target and device_name and target not in device_name.lower():
+                continue
+            cmd_payload = {
+                "v": 1,
+                "type": "command",
+                "id": row["id"],
+                "device_id": device_id,
+                "action": row["action"],
+                "params": row["params"],
+            }
+            try:
+                ws.send(json.dumps(cmd_payload))
+                conn.execute(
+                    "UPDATE queued_device_actions SET status = 'dispatched', dispatched_at = ? WHERE id = ? AND user_id = ?",
+                    (time.time(), row["id"], user_id),
+                )
+                sent += 1
+            except Exception as err:
+                logger.warning(f"Failed flushing queued action {row['id']}: {err}")
+                break
+        if sent:
+            conn.commit()
+            logger.info(f"[Queue] Dispatched {sent} queued action(s) to '{device_name}' ({device_id})")
+        return sent
 
     def set_event_loop(self, loop: asyncio.AbstractEventLoop):
         self.loop = loop
@@ -180,6 +280,7 @@ class DeviceChannel:
                 "device_name": device_name,
                 "server_time": time.time()
             }))
+            self.flush_queued_actions(device_id, user_id, ws=ws, device_name=device_name)
         except Exception as e:
             logger.error(f"Failed to send connected handshake: {e}")
             return
@@ -278,7 +379,10 @@ class DeviceChannel:
         # Find target online device
         target_device = self.find_target_device(user_id, target_name=target_device_name)
         if not target_device:
-            msg = "No Windows device is currently online. Please open the AIVA Device Agent on your computer."
+            msg = (
+                f"No Windows device is currently online. "
+                f"Would you like me to queue '{action}' to run automatically when your device reconnects?"
+            )
             logger.warning(f"[Dispatch] User {user_id} requested action '{action}', but no device is online.")
             # Record audit log
             cmd_id = str(uuid.uuid4())
@@ -293,6 +397,8 @@ class DeviceChannel:
             return {
                 "status": "offline",
                 "error": "device_offline",
+                "can_queue": True,
+                "queued_action": {"action": action, "params": params, "target_device_name": target_device_name},
                 "message": msg,
                 "result": msg
             }

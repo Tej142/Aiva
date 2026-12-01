@@ -18,10 +18,12 @@ import numpy as np
 from core.memory.models import (
     EntityItem,
     EntityLink,
+    EpisodeItem,
     MemoryItem,
     MemorySettings,
     MemoryStatus,
     MemoryType,
+    ProcedureItem,
     ReminderItem,
     ReminderStatus,
     VALID_CHANNELS,
@@ -78,6 +80,8 @@ class MemoryStore:
     def __init__(self, db):
         self.db = db
         self._lock = threading.RLock()
+        # In-RAM per-(user_id, session_id) Working Memory: last N turns + rolling summary + task state
+        self._working_ram: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self.ensure_schema()
 
     def _conn(self) -> sqlite3.Connection:
@@ -110,6 +114,7 @@ class MemoryStore:
                     content TEXT NOT NULL,
                     summary TEXT DEFAULT '',
                     entities_json TEXT DEFAULT '[]',
+                    embedding BLOB,
                     importance REAL NOT NULL DEFAULT 0.5,
                     confidence REAL NOT NULL DEFAULT 0.8,
                     source TEXT NOT NULL DEFAULT 'user_said',
@@ -125,6 +130,9 @@ class MemoryStore:
                 )
                 """
             )
+            mem_cols = {r["name"] for r in cur.execute("PRAGMA table_info(memories)").fetchall()}
+            if "embedding" not in mem_cols:
+                cur.execute("ALTER TABLE memories ADD COLUMN embedding BLOB")
             cur.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_user_status_type ON memories(user_id, status, type)"
             )
@@ -183,18 +191,63 @@ class MemoryStore:
                     user_id TEXT NOT NULL,
                     name TEXT NOT NULL,
                     kind TEXT NOT NULL DEFAULT 'other',
+                    aliases TEXT DEFAULT '[]',
                     aliases_json TEXT DEFAULT '[]',
+                    relation TEXT DEFAULT '',
+                    phone TEXT DEFAULT '',
+                    notes TEXT DEFAULT '',
                     attributes_json TEXT DEFAULT '{}',
                     whatsapp_contact_id TEXT,
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )
                 """
             )
+            ent_cols = {r["name"] for r in cur.execute("PRAGMA table_info(entities)").fetchall()}
+            for col_name, col_def in (
+                ("aliases", "TEXT DEFAULT '[]'"),
+                ("relation", "TEXT DEFAULT ''"),
+                ("phone", "TEXT DEFAULT ''"),
+                ("notes", "TEXT DEFAULT ''"),
+            ):
+                if col_name not in ent_cols:
+                    cur.execute(f"ALTER TABLE entities ADD COLUMN {col_name} {col_def}")
             cur.execute(
                 "CREATE INDEX IF NOT EXISTS idx_entities_user_name ON entities(user_id, name)"
             )
             cur.execute(
                 "CREATE INDEX IF NOT EXISTS idx_entities_wa_contact ON entities(user_id, whatsapp_contact_id)"
+            )
+
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS episodes (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    embedding BLOB,
+                    started_at REAL NOT NULL,
+                    ended_at REAL NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+                """
+            )
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_episodes_user ON episodes(user_id, ended_at DESC)"
+            )
+
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS procedures (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    trigger_phrase TEXT NOT NULL,
+                    steps TEXT NOT NULL DEFAULT '[]',
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+                """
+            )
+            cur.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_procedures_user_trigger ON procedures(user_id, LOWER(trigger_phrase))"
             )
 
             cur.execute(
@@ -977,7 +1030,7 @@ class MemoryStore:
         return True
 
     def forget_all(self, user_id: str) -> int:
-        """Delete all memories, FTS entries, embeddings, entities, links, and reminders for one user."""
+        """Delete all memories, FTS entries, embeddings, episodes, procedures, entities, links, and reminders for one user."""
         with self._lock:
             conn = self._conn()
             cnt = conn.execute(
@@ -987,10 +1040,14 @@ class MemoryStore:
             conn.execute("DELETE FROM memory_embeddings WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM memories_fts WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM memories WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM episodes WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM procedures WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM entity_links WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM entities WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM reminders WHERE user_id = ?", (user_id,))
             conn.commit()
+            for key in [k for k in self._working_ram if k[0] == user_id]:
+                self._working_ram.pop(key, None)
         self.record_audit(user_id, "forget_all", None)
         return int(cnt)
 
@@ -1134,6 +1191,7 @@ class MemoryStore:
         arr = np.asarray(vector, dtype=np.float32)
         if arr.size == 0:
             return
+        raw_bytes = arr.tobytes()
         with self._lock:
             conn = self._conn()
             conn.execute(
@@ -1145,7 +1203,11 @@ class MemoryStore:
                     model = excluded.model,
                     dim = excluded.dim
                 """,
-                (memory_id, user_id, arr.tobytes(), model, int(arr.size)),
+                (memory_id, user_id, raw_bytes, model, int(arr.size)),
+            )
+            conn.execute(
+                "UPDATE memories SET embedding = ? WHERE id = ? AND user_id = ?",
+                (raw_bytes, memory_id, user_id),
             )
             conn.commit()
 
@@ -1189,6 +1251,165 @@ class MemoryStore:
         return [self._row_to_memory(r) for r in rows]
 
     # ------------------------------------------------------------------
+    # WORKING MEMORY RAM BUFFER + EPISODES + PROCEDURES
+    # ------------------------------------------------------------------
+
+    def get_working_state(self, user_id: str, session_id: str = "default") -> Dict[str, Any]:
+        with self._lock:
+            state = self._working_ram.setdefault(
+                (user_id, session_id or "default"),
+                {"turns": [], "rolling_summary": "", "task_state": {}},
+            )
+            return {
+                "turns": list(state["turns"]),
+                "rolling_summary": state["rolling_summary"],
+                "task_state": dict(state["task_state"]),
+            }
+
+    def append_working_ram_turn(
+        self,
+        user_id: str,
+        role: str,
+        content: str,
+        session_id: str = "default",
+        max_turns: int = 12,
+    ) -> None:
+        with self._lock:
+            key = (user_id, session_id or "default")
+            state = self._working_ram.setdefault(
+                key,
+                {"turns": [], "rolling_summary": "", "task_state": {}},
+            )
+            state["turns"].append({"role": role, "content": content, "ts": time.time()})
+            if len(state["turns"]) > max_turns:
+                overflow = state["turns"][:-max_turns]
+                state["turns"] = state["turns"][-max_turns:]
+                snippets = [f"{t['role']}: {str(t['content'])[:80]}" for t in overflow]
+                prev = state["rolling_summary"]
+                joined = (prev + " | " + " | ".join(snippets)).strip(" |")
+                state["rolling_summary"] = joined[-600:]
+
+    def update_working_task_state(
+        self,
+        user_id: str,
+        patch: Dict[str, Any],
+        session_id: str = "default",
+    ) -> None:
+        with self._lock:
+            state = self._working_ram.setdefault(
+                (user_id, session_id or "default"),
+                {"turns": [], "rolling_summary": "", "task_state": {}},
+            )
+            state["task_state"].update(patch or {})
+
+    def insert_episode(self, ep: EpisodeItem) -> EpisodeItem:
+        with self._lock:
+            conn = self._conn()
+            conn.execute(
+                """
+                INSERT INTO episodes (id, user_id, summary, embedding, started_at, ended_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (ep.id, ep.user_id, ep.summary, ep.embedding, float(ep.started_at), float(ep.ended_at)),
+            )
+            conn.commit()
+        return ep
+
+    def list_episodes(self, user_id: str, limit: int = 50) -> List[EpisodeItem]:
+        rows = self._conn().execute(
+            "SELECT * FROM episodes WHERE user_id = ? ORDER BY ended_at DESC LIMIT ?",
+            (user_id, int(limit)),
+        ).fetchall()
+        return [
+            EpisodeItem(
+                id=r["id"],
+                user_id=r["user_id"],
+                summary=r["summary"],
+                embedding=r["embedding"],
+                started_at=float(r["started_at"]),
+                ended_at=float(r["ended_at"]),
+            )
+            for r in rows
+        ]
+
+    def forget_matching_episodes(self, user_id: str, query: str) -> int:
+        like = f"%{(query or '').strip()}%"
+        if len(like) <= 2:
+            return 0
+        with self._lock:
+            conn = self._conn()
+            cur = conn.execute(
+                "DELETE FROM episodes WHERE user_id = ? AND LOWER(summary) LIKE LOWER(?)",
+                (user_id, like),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0)
+
+    def upsert_procedure(self, user_id: str, trigger_phrase: str, steps: List[Any]) -> ProcedureItem:
+        clean_trigger = " ".join(str(trigger_phrase or "").split()).strip()
+        if not clean_trigger:
+            raise ValueError("trigger_phrase cannot be empty")
+        steps_json = json.dumps(list(steps or []), ensure_ascii=False)
+        with self._lock:
+            conn = self._conn()
+            row = conn.execute(
+                "SELECT id FROM procedures WHERE user_id = ? AND LOWER(trigger_phrase) = LOWER(?)",
+                (user_id, clean_trigger),
+            ).fetchone()
+            if row:
+                pid = row["id"]
+                conn.execute(
+                    "UPDATE procedures SET trigger_phrase = ?, steps = ? WHERE id = ? AND user_id = ?",
+                    (clean_trigger, steps_json, pid, user_id),
+                )
+            else:
+                pid = new_id()
+                conn.execute(
+                    "INSERT INTO procedures (id, user_id, trigger_phrase, steps) VALUES (?, ?, ?, ?)",
+                    (pid, user_id, clean_trigger, steps_json),
+                )
+            conn.commit()
+        return ProcedureItem(id=pid, user_id=user_id, trigger_phrase=clean_trigger, steps=list(steps or []))
+
+    def list_procedures(self, user_id: str, limit: int = 50) -> List[ProcedureItem]:
+        rows = self._conn().execute(
+            "SELECT * FROM procedures WHERE user_id = ? ORDER BY trigger_phrase ASC LIMIT ?",
+            (user_id, int(limit)),
+        ).fetchall()
+        return [
+            ProcedureItem(
+                id=r["id"],
+                user_id=r["user_id"],
+                trigger_phrase=r["trigger_phrase"],
+                steps=_safe_json_loads(r["steps"], []),
+            )
+            for r in rows
+        ]
+
+    def match_procedure(self, user_id: str, query: str) -> Optional[ProcedureItem]:
+        q_low = " ".join(str(query or "").lower().split()).strip()
+        if not q_low:
+            return None
+        for proc in self.list_procedures(user_id, limit=100):
+            trig = " ".join(proc.trigger_phrase.lower().split()).strip()
+            if trig and (trig == q_low or trig in q_low):
+                return proc
+        return None
+
+    def delete_procedure(self, user_id: str, trigger_or_id: str) -> int:
+        val = (trigger_or_id or "").strip()
+        if not val:
+            return 0
+        with self._lock:
+            conn = self._conn()
+            cur = conn.execute(
+                "DELETE FROM procedures WHERE user_id = ? AND (id = ? OR LOWER(trigger_phrase) LIKE LOWER(?))",
+                (user_id, val, f"%{val}%"),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0)
+
+    # ------------------------------------------------------------------
     # ENTITIES & LINKS (WITH WHATSAPP CONTACTS REUSE)
     # ------------------------------------------------------------------
 
@@ -1200,6 +1421,9 @@ class MemoryStore:
         aliases: Optional[List[str]] = None,
         attributes: Optional[Dict[str, Any]] = None,
         whatsapp_contact_id: Optional[str] = None,
+        relation: Optional[str] = None,
+        phone: Optional[str] = None,
+        notes: Optional[str] = None,
     ) -> EntityItem:
         clean_name = (name or "").strip()
         if not clean_name:
@@ -1213,6 +1437,10 @@ class MemoryStore:
                 sens, _ = contains_sensitive_data(f"{k}: {v}")
                 if sens:
                     del attributes[k]
+
+        rel_val = (relation or (attributes or {}).get("relation") or "").strip()
+        phone_val = (phone or (attributes or {}).get("phone") or "").strip()
+        notes_val = (notes or (attributes or {}).get("notes") or "").strip()
 
         with self._lock:
             conn = self._conn()
@@ -1229,7 +1457,7 @@ class MemoryStore:
                 ).fetchone()
 
             if row:
-                cur_aliases = _safe_json_loads(row["aliases_json"], [])
+                cur_aliases = _safe_json_loads(row["aliases_json"] or row["aliases"], [])
                 for al in aliases or []:
                     if al and al not in cur_aliases:
                         cur_aliases.append(al)
@@ -1238,16 +1466,25 @@ class MemoryStore:
                     cur_attrs.update(attributes)
                 wa_id = whatsapp_contact_id or row["whatsapp_contact_id"]
                 new_kind = kind if kind != "other" else row["kind"]
+                new_rel = rel_val or (row["relation"] or "")
+                new_phone = phone_val or (row["phone"] or "")
+                new_notes = notes_val or (row["notes"] or "")
+                aliases_dump = json.dumps(cur_aliases)
                 conn.execute(
                     """
                     UPDATE entities
-                    SET name = ?, kind = ?, aliases_json = ?, attributes_json = ?, whatsapp_contact_id = ?
+                    SET name = ?, kind = ?, aliases = ?, aliases_json = ?,
+                        relation = ?, phone = ?, notes = ?, attributes_json = ?, whatsapp_contact_id = ?
                     WHERE id = ? AND user_id = ?
                     """,
                     (
                         clean_name,
                         new_kind,
-                        json.dumps(cur_aliases),
+                        aliases_dump,
+                        aliases_dump,
+                        new_rel,
+                        new_phone,
+                        new_notes,
                         json.dumps(cur_attrs),
                         wa_id,
                         row["id"],
@@ -1263,6 +1500,9 @@ class MemoryStore:
                     aliases=cur_aliases,
                     attributes=cur_attrs,
                     whatsapp_contact_id=wa_id,
+                    relation=new_rel,
+                    phone=new_phone,
+                    notes=new_notes,
                 )
 
             eid = new_id()
@@ -1274,18 +1514,29 @@ class MemoryStore:
                 aliases=list(aliases or []),
                 attributes=dict(attributes or {}),
                 whatsapp_contact_id=whatsapp_contact_id,
+                relation=rel_val,
+                phone=phone_val,
+                notes=notes_val,
             )
+            aliases_dump = json.dumps(ent.aliases)
             conn.execute(
                 """
-                INSERT INTO entities (id, user_id, name, kind, aliases_json, attributes_json, whatsapp_contact_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO entities (
+                    id, user_id, name, kind, aliases, aliases_json,
+                    relation, phone, notes, attributes_json, whatsapp_contact_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     ent.id,
                     user_id,
                     ent.name,
                     ent.kind,
-                    json.dumps(ent.aliases),
+                    aliases_dump,
+                    aliases_dump,
+                    ent.relation,
+                    ent.phone,
+                    ent.notes,
                     json.dumps(ent.attributes),
                     ent.whatsapp_contact_id,
                 ),
@@ -1351,9 +1602,12 @@ class MemoryStore:
                 user_id=user_id,
                 name=r["name"],
                 kind=r["kind"],
-                aliases=_safe_json_loads(r["aliases_json"], []),
+                aliases=_safe_json_loads(r["aliases_json"] or r["aliases"], []),
                 attributes=_safe_json_loads(r["attributes_json"], {}),
                 whatsapp_contact_id=r["whatsapp_contact_id"],
+                relation=(r["relation"] or ""),
+                phone=(r["phone"] or ""),
+                notes=(r["notes"] or ""),
             ).to_dict()
             wa_id = r["whatsapp_contact_id"]
             if wa_id and wa_id in wa_by_id:

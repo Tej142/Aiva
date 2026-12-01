@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.memory.models import (
     EntityItem,
+    EpisodeItem,
     MemoryItem,
     MemorySource,
     MemoryStatus,
@@ -298,6 +299,12 @@ class MemoryExtractor:
             status=MemoryStatus.ACTIVE.value,
         )
         ok, _ = self.store.insert_memory(w_item, is_verified_user=True, skip_sensitive_check=True)
+        self.store.append_working_ram_turn(
+            user_id,
+            role,
+            turn.content,
+            session_id=session_id or "default",
+        )
 
         # Update token-capped in-memory rolling buffer & check batch extraction
         if not settings.learning_paused and enqueue_extraction:
@@ -741,10 +748,14 @@ class MemoryExtractor:
             '"source": "user_said|inferred", "due_time": null or "natural or ISO time", "recurrence": null or "daily|weekly|monthly|hourly"}\n'
             "  ],\n"
             '  "entities": [\n'
-            '    {"name": "...", "kind": "person|device|project|place|org|other", "aliases": [], "attributes": {}}\n'
+            '    {"name": "...", "kind": "person|device|project|place|org|other", "aliases": [], "relation": "", "phone": "", "notes": "", "attributes": {}}\n'
             "  ],\n"
             '  "relations": [\n'
             '    {"from": "...", "to": "...", "relation": "..."}\n'
+            "  ],\n"
+            '  "episode_summary": null or "brief 1-sentence summary of this interaction",\n'
+            '  "procedures": [\n'
+            '    {"trigger_phrase": "...", "steps": ["..."]}\n'
             "  ]\n"
             "}"
         )
@@ -827,7 +838,15 @@ class MemoryExtractor:
                 kind = "other"
             aliases = [str(a).strip() for a in (ent.get("aliases") or []) if str(a).strip()]
             attrs = ent.get("attributes") if isinstance(ent.get("attributes"), dict) else {}
-            entities_out.append({"name": name, "kind": kind, "aliases": aliases, "attributes": attrs})
+            entities_out.append({
+                "name": name,
+                "kind": kind,
+                "aliases": aliases,
+                "relation": str(ent.get("relation") or "").strip(),
+                "phone": str(ent.get("phone") or "").strip(),
+                "notes": str(ent.get("notes") or "").strip(),
+                "attributes": attrs,
+            })
 
         relations_out: List[Dict[str, str]] = []
         for rel in data.get("relations") or []:
@@ -839,7 +858,137 @@ class MemoryExtractor:
             if f_name and t_name and r_name:
                 relations_out.append({"from": f_name, "to": t_name, "relation": r_name})
 
-        return {"memories": memories_out, "entities": entities_out, "relations": relations_out}
+        procedures_out: List[Dict[str, Any]] = []
+        for proc in data.get("procedures") or []:
+            if not isinstance(proc, dict):
+                continue
+            trig = str(proc.get("trigger_phrase") or "").strip()
+            steps = [str(s).strip() for s in (proc.get("steps") or []) if str(s).strip()]
+            if trig and steps:
+                procedures_out.append({"trigger_phrase": trig, "steps": steps})
+
+        episode_summary = str(data.get("episode_summary") or "").strip()
+        return {
+            "memories": memories_out,
+            "entities": entities_out,
+            "relations": relations_out,
+            "procedures": procedures_out,
+            "episode_summary": episode_summary,
+        }
+
+    @staticmethod
+    def _relation_slot_key(text: str) -> Optional[str]:
+        """Extract canonical slot prefix for single-valued facts/relations to catch contradictions."""
+        low = normalize_text(text)
+        m_rel = re.search(
+            r"\bmy\s+([a-z]+)(?:'s)?\s+(?:name\s+is|is\s+called|lives\s+in|works\s+at)\b",
+            low,
+        )
+        if m_rel:
+            return f"rel:{m_rel.group(1)}"
+        m_kv = re.match(r"^(sister|brother|mother|mom|father|dad|spouse|wife|husband|city|home|timezone|profession|job|name)\s*:", low)
+        if m_kv:
+            return f"kv:{m_kv.group(1)}"
+        m_self = re.match(r"^(?:user|i)\s+(?:live\s+in|lives\s+in|work\s+at|works\s+at|prefer|prefers)\b", low)
+        if m_self:
+            return f"self:{low.split()[1]}"
+        return None
+
+    def _deterministic_reconcile(
+        self,
+        candidate_content: str,
+        existing_items: List[MemoryItem],
+    ) -> Tuple[str, Optional[str], str]:
+        norm_new = normalize_text(candidate_content)
+        new_slot = self._relation_slot_key(candidate_content)
+        new_tokens = set(re.findall(r"[a-z0-9]{2,}", norm_new))
+
+        for ex in existing_items:
+            if ex.type == MemoryType.WORKING.value:
+                continue
+            norm_ex = normalize_text(ex.content)
+            if norm_ex == norm_new:
+                return "NOOP", ex.id, candidate_content
+            ex_slot = self._relation_slot_key(ex.content)
+            if new_slot and ex_slot and new_slot == ex_slot:
+                return "SUPERSEDE", ex.id, candidate_content
+            ex_tokens = set(re.findall(r"[a-z0-9]{2,}", norm_ex))
+            if new_tokens and ex_tokens:
+                jacc = len(new_tokens & ex_tokens) / max(1, len(new_tokens | ex_tokens))
+                if jacc >= 0.85:
+                    return "NOOP", ex.id, candidate_content
+        return "ADD", None, candidate_content
+
+    def reconcile_candidate_fact(
+        self,
+        user_id: str,
+        candidate: Dict[str, Any],
+    ) -> Tuple[str, Optional[str], str]:
+        """Decide ADD / UPDATE / SUPERSEDE / NOOP by comparing candidate fact against similar existing memories."""
+        content = candidate["content"]
+        similar: List[MemoryItem] = []
+        seen_ids = set()
+
+        for item, _ in self.store.search_fts(
+            user_id,
+            content,
+            limit=5,
+            exclude_types=(MemoryType.WORKING.value,),
+        ):
+            if item.id not in seen_ids:
+                seen_ids.add(item.id)
+                similar.append(item)
+
+        if not similar:
+            slot = self._relation_slot_key(content)
+            if slot:
+                for item in self.store.list_memories(user_id, mem_type=candidate.get("type"), limit=25):
+                    if item.id not in seen_ids and self._relation_slot_key(item.content) == slot:
+                        seen_ids.add(item.id)
+                        similar.append(item)
+
+        if not similar:
+            return "ADD", None, content
+
+        # Ask LLM reconciler when available (tolerate offline / extraction-only test stubs cleanly)
+        existing_lines = "\n".join(f'- id="{m.id}": {m.content}' for m in similar[:5])
+        reconcile_msgs = [
+            {
+                "role": "system",
+                "content": (
+                    "Compare the new candidate fact against existing memories and output ONLY JSON:\n"
+                    '{"action": "ADD|UPDATE|SUPERSEDE|NOOP", "target_id": "<id or null>", "content": "<final fact text>"}\n'
+                    "- NOOP if already known with no new info.\n"
+                    "- UPDATE if refining/merging an existing memory.\n"
+                    "- SUPERSEDE if the new fact contradicts/replaces an older memory.\n"
+                    "- ADD if it is a genuinely separate fact."
+                ),
+            },
+            {
+                "role": "user",
+                "content": f"Candidate fact: {content}\n\nExisting memories:\n{existing_lines}",
+            },
+        ]
+        try:
+            raw = self._call_llm_pool(reconcile_msgs)
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip(), flags=re.IGNORECASE)
+            s, e = cleaned.find("{"), cleaned.rfind("}")
+            if s != -1 and e > s:
+                obj = json.loads(cleaned[s : e + 1])
+                if isinstance(obj, dict) and str(obj.get("action") or obj.get("decision") or "").upper() in (
+                    "ADD", "UPDATE", "SUPERSEDE", "NOOP"
+                ):
+                    act = str(obj.get("action") or obj.get("decision")).upper()
+                    tid = str(obj.get("target_id") or "") or None
+                    valid_ids = {m.id for m in similar}
+                    if tid not in valid_ids:
+                        tid = similar[0].id if act in ("UPDATE", "SUPERSEDE") else None
+                    final_c = str(obj.get("content") or content).strip() or content
+                    return act, tid, final_c
+        except Exception:
+            pass
+
+        return self._deterministic_reconcile(content, similar)
 
     def process_job(self, job: ExtractionJob) -> int:
         """Execute one extraction job synchronously; requeues with backoff on rate limit."""
@@ -883,21 +1032,78 @@ class MemoryExtractor:
                     kind=ent["kind"],
                     aliases=ent["aliases"],
                     attributes=ent["attributes"],
+                    relation=ent.get("relation") or None,
+                    phone=ent.get("phone") or None,
+                    notes=ent.get("notes") or None,
                 )
 
         for rel in parsed["relations"]:
             self.store.link_entities(job.user_id, rel["from"], rel["to"], rel["relation"])
 
+        for proc in parsed.get("procedures") or []:
+            sens, _ = contains_sensitive_data(proc["trigger_phrase"])
+            if not sens:
+                self.store.upsert_procedure(job.user_id, proc["trigger_phrase"], proc["steps"])
+
+        ep_summary = parsed.get("episode_summary") or ""
+        if ep_summary:
+            sens, _ = contains_sensitive_data(ep_summary)
+            if not sens:
+                started = min((t.timestamp for t in job.turns), default=time.time())
+                ended = max((t.timestamp for t in job.turns), default=started)
+                self.store.insert_episode(
+                    EpisodeItem(
+                        id=new_id(),
+                        user_id=job.user_id,
+                        summary=ep_summary,
+                        started_at=started,
+                        ended_at=ended,
+                    )
+                )
+
         for m in parsed["memories"]:
             sens, _ = contains_sensitive_data(m["content"])
             if sens:
                 continue
+
+            action, target_id, resolved_content = self.reconcile_candidate_fact(job.user_id, m)
+            if action == "NOOP":
+                continue
+
+            if action == "UPDATE" and target_id:
+                updated = self.store.update_memory(
+                    job.user_id,
+                    target_id,
+                    content=resolved_content,
+                    summary=resolved_content[:180],
+                    importance=m["importance"],
+                    entities=m["entities"],
+                )
+                if updated:
+                    stored += 1
+                    if self._on_memory_created:
+                        self._on_memory_created(job.user_id, updated)
+                continue
+
+            if m["type"] == MemoryType.EPISODIC.value:
+                started = min((t.timestamp for t in job.turns), default=time.time())
+                ended = max((t.timestamp for t in job.turns), default=started)
+                self.store.insert_episode(
+                    EpisodeItem(
+                        id=new_id(),
+                        user_id=job.user_id,
+                        summary=resolved_content,
+                        started_at=started,
+                        ended_at=ended,
+                    )
+                )
+
             item = MemoryItem(
                 id=new_id(),
                 user_id=job.user_id,
                 type=m["type"],
-                content=m["content"],
-                summary=m["summary"],
+                content=resolved_content,
+                summary=resolved_content[:180] if action == "SUPERSEDE" else m["summary"],
                 entities=m["entities"],
                 importance=m["importance"],
                 confidence=m["confidence"],
@@ -907,6 +1113,8 @@ class MemoryExtractor:
             ok, _ = self.store.insert_memory(item)
             if not ok:
                 continue
+            if action == "SUPERSEDE" and target_id:
+                self.store.supersede_memory(job.user_id, target_id, item.id)
             stored += 1
             if self._on_memory_created:
                 self._on_memory_created(job.user_id, item)

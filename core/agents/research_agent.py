@@ -5,6 +5,12 @@ import re
 import time
 from typing import Any, Dict, List, Optional
 from core.agents.base_agent import BaseAgent
+from services.web_search_service import (
+    WebSearchPipeline,
+    format_for_whatsapp,
+    get_cache_ttl_seconds,
+    is_time_sensitive_query,
+)
 
 _STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "how",
@@ -56,6 +62,7 @@ class ResearchAgent(BaseAgent):
         mistral_service=None,
         context_resolver_service=None,
         get_active_user_id=None,
+        search_pipeline: Optional[WebSearchPipeline] = None,
         **kwargs,
     ):
         super().__init__(name="research_agent", **kwargs)
@@ -63,6 +70,7 @@ class ResearchAgent(BaseAgent):
         self.mistral_service = mistral_service
         self.context_resolver_service = context_resolver_service
         self.get_active_user_id = get_active_user_id
+        self.search_pipeline = search_pipeline or WebSearchPipeline(tavily_service=tavily_service)
 
         self.capabilities = [
             "research",
@@ -141,14 +149,16 @@ class ResearchAgent(BaseAgent):
         user_id: Optional[str] = None,
         force_refresh: bool = False,
         max_age_hours: Optional[float] = None,
+        format_for: Optional[str] = None,
     ):
         print(f"[ResearchAgent] Researching topic")
         uid = user_id or (self.get_active_user_id() if self.get_active_user_id else None)
         now = time.time()
-        ttl_hours = _default_cache_ttl_hours() if max_age_hours is None else max(0.0, float(max_age_hours))
+        default_hours = get_cache_ttl_seconds(topic) / 3600.0
+        ttl_hours = min(_default_cache_ttl_hours(), default_hours) if max_age_hours is None else max(0.0, float(max_age_hours))
         min_rel = _default_min_relevance()
 
-        # 1. Check fresh knowledge cache (similarity + age-gated; never disguised as fresh)
+        # 1. Check fresh knowledge cache in SQLite (similarity + age-gated; never disguised as fresh)
         if not force_refresh and self.memory_engine and uid and ttl_hours > 0:
             recalled = self.memory_engine.recall(uid, topic, top_k=3)
             for item in recalled.get("memories") or []:
@@ -156,11 +166,20 @@ class ResearchAgent(BaseAgent):
                     cached_ts = float(item.get("created_at") or now)
                     cached_iso = _format_iso(cached_ts)
                     cached_summary = item.get("summary") or item.get("content") or ""
-                    return {
+                    cached_sources = []
+                    if self.search_pipeline:
+                        p_hit = self.search_pipeline.get_cached(topic, now=now)
+                        if p_hit and p_hit.get("sources"):
+                            cached_sources = list(p_hit["sources"])
+                    if not cached_sources:
+                        m_src = re.search(r"\[source:\s*(https?://[^\]\s]+)\]", str(item.get("content") or ""))
+                        if m_src:
+                            cached_sources = [{"title": m_src.group(1), "url": m_src.group(1)}]
+                    cached_res = {
                         "query": topic,
                         "summary": cached_summary,
                         "facts": [],
-                        "sources": [],
+                        "sources": cached_sources,
                         "source": "memory_knowledge_cache",
                         "cached": True,
                         "fresh": False,
@@ -168,20 +187,32 @@ class ResearchAgent(BaseAgent):
                         "retrieved_at_ts": cached_ts,
                         "ref_id": item.get("id"),
                     }
+                    if format_for == "whatsapp":
+                        cached_res["whatsapp_text"] = format_for_whatsapp(cached_summary, cached_sources)
+                    return cached_res
 
-        # 2. Live search via TavilyService (properly awaited; supports dict {"results": [...]} or list)
-        search_results: List[Dict[str, Any]] = []
-        if self.tavily_service:
-            try:
-                raw_resp = self.tavily_service.search(topic)
-                if inspect.isawaitable(raw_resp):
-                    raw_resp = await raw_resp
-                if isinstance(raw_resp, dict):
-                    search_results = list(raw_resp.get("results") or [])
-                elif isinstance(raw_resp, list):
-                    search_results = list(raw_resp)
-            except Exception as err:
-                print(f"[ResearchAgent] Search error: {err}")
+        # 1b. Check in-memory TTL query cache (minutes for news/scores/prices, hours for general)
+        if not force_refresh and self.search_pipeline:
+            p_hit = self.search_pipeline.get_cached(topic, now=now)
+            if p_hit and p_hit.get("summary"):
+                cached_out = dict(p_hit)
+                if format_for == "whatsapp":
+                    cached_out["whatsapp_text"] = format_for_whatsapp(
+                        cached_out.get("summary", ""), cached_out.get("sources") or []
+                    )
+                return cached_out
+
+        # 2. Live multi-provider pipeline (rewrite 1-3 queries -> Tavily/Brave/DDG -> extract pages)
+        if self.search_pipeline and self.search_pipeline.tavily_service is None and self.tavily_service is not None:
+            self.search_pipeline.tavily_service = self.tavily_service
+        pipe_res = await self.search_pipeline.search_and_extract(
+            topic,
+            max_results=5,
+            extract_pages=2,
+            force_refresh=force_refresh,
+        )
+        search_results: List[Dict[str, Any]] = list(pipe_res.get("results") or [])
+        conflict_note = pipe_res.get("conflict_note")
 
         if not search_results:
             return None
@@ -198,13 +229,23 @@ class ResearchAgent(BaseAgent):
                 sources.append({"title": title, "url": url, "retrieved_at": retrieved_iso})
 
         source_url = sources[0]["url"] if sources else ""
-        first_content = str((search_results[0] if isinstance(search_results[0], dict) else {}).get("content") or "").strip()
+        # Enrich search snippets with extracted page body before summarization
+        enriched_results = []
+        for entry in search_results[:5]:
+            if not isinstance(entry, dict):
+                continue
+            copy_e = dict(entry)
+            if copy_e.get("extracted_text"):
+                copy_e["content"] = f"{copy_e.get('content', '')}\n{copy_e['extracted_text']}".strip()
+            enriched_results.append(copy_e)
+
+        first_content = str((enriched_results[0] if enriched_results else {}).get("content") or "").strip()
         summary = first_content[:600]
         facts: List[str] = []
 
         if self.mistral_service:
             try:
-                summ = await self.mistral_service.summarize_research(topic, search_results)
+                summ = await self.mistral_service.summarize_research(topic, enriched_results)
                 if summ:
                     summary = str(summ).strip()
                 extracted = await self.mistral_service.extract_knowledge(topic, summary)
@@ -215,28 +256,32 @@ class ResearchAgent(BaseAgent):
             except Exception as err:
                 print(f"[ResearchAgent] Summarization fallback: {err}")
 
-        # 3. Store as source='web', type='knowledge' with configurable TTL (never dump raw report into working rows)
+        if conflict_note and conflict_note not in summary:
+            summary = f"{summary}\nNote: {conflict_note}".strip()
+
+        # 3. Store as source='web', type='knowledge' with configurable TTL
         ref_id = None
         if self.memory_engine and uid and summary:
+            ttl_days = 1 if is_time_sensitive_query(topic) else _default_storage_ttl_days()
             stored = self.memory_engine.store_knowledge(
                 user_id=uid,
                 topic=topic,
                 summary=summary,
                 facts=facts,
-                ttl_days=_default_storage_ttl_days(),
+                ttl_days=ttl_days,
                 source_url=source_url,
                 retrieved_at=retrieved_iso,
             )
             if stored is not None:
                 ref_id = getattr(stored, "id", None)
-            if self.context_resolver_service:
-                self.context_resolver_service.set_current_topic(topic, uid)
 
         result = {
             "query": topic,
+            "rewritten_queries": pipe_res.get("rewritten_queries") or [topic],
             "summary": summary,
             "facts": facts,
             "sources": sources,
+            "conflict_note": conflict_note,
             "source": source_url or "web",
             "cached": False,
             "fresh": True,
@@ -244,5 +289,9 @@ class ResearchAgent(BaseAgent):
             "retrieved_at_ts": retrieved_ts,
             "ref_id": ref_id,
         }
+        if format_for == "whatsapp":
+            result["whatsapp_text"] = format_for_whatsapp(summary, sources)
+        if self.search_pipeline and summary:
+            self.search_pipeline.set_cached(topic, result, now=retrieved_ts)
         await self.emit_event("research.completed", result)
         return result

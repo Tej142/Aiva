@@ -205,12 +205,59 @@ class MemoryConsolidator:
                 break  # Stop early if rate-limited/unavailable
         return done
 
+    def promote_repeated_episodes_to_semantic(
+        self,
+        user_id: str,
+        min_occurrences: int = 3,
+    ) -> int:
+        """Promote recurring patterns across episodes (episodes table) into durable semantic facts."""
+        episodes = self.store.list_episodes(user_id, limit=200) if hasattr(self.store, "list_episodes") else []
+        if len(episodes) < min_occurrences:
+            return 0
+
+        existing_sem = {
+            normalize_text(m.content)
+            for m in self.store.list_memories(user_id, mem_type=MemoryType.SEMANTIC.value, status=MemoryStatus.ACTIVE.value, limit=200)
+        }
+        groups: Dict[str, List[str]] = {}
+        for ep in episodes:
+            norm = normalize_text(ep.summary)
+            if not norm:
+                continue
+            groups.setdefault(norm, []).append(ep.summary.strip())
+
+        promoted = 0
+        for norm_key, raws in groups.items():
+            if len(raws) < min_occurrences:
+                continue
+            fact_text = f"Recurring habit: {raws[0]}"
+            if normalize_text(fact_text) in existing_sem or norm_key in existing_sem:
+                continue
+            item = MemoryItem(
+                id=new_id(),
+                user_id=user_id,
+                type=MemoryType.SEMANTIC.value,
+                content=fact_text[:240],
+                summary=raws[0][:160],
+                entities=[],
+                importance=0.75,
+                confidence=0.85,
+                source=MemorySource.INFERRED.value,
+                channel="hud",
+            )
+            ok, _ = self.store.insert_memory(item)
+            if ok:
+                existing_sem.add(normalize_text(fact_text))
+                promoted += 1
+        return promoted
+
     def consolidate_user(self, user_id: str, backfill_limit: int = 10) -> Dict[str, int]:
         t0 = time.perf_counter()
         expired = self.store.expire_stale_memories(user_id)
         superseded = self.resolve_conflicts_for_user(user_id)
         deduped = self.deduplicate_for_user(user_id)
         episodic = 1 if self.merge_working_session(user_id) else 0
+        promoted = self.promote_repeated_episodes_to_semantic(user_id)
         decayed = self.decay_unused_memories(user_id)
         embedded = self.backfill_embeddings(user_id, limit=backfill_limit)
 
@@ -220,6 +267,7 @@ class MemoryConsolidator:
             "superseded": superseded,
             "deduped": deduped,
             "episodic_merged": episodic,
+            "episodes_promoted": promoted,
             "decayed": decayed,
             "embedded": embedded,
         }
@@ -228,17 +276,18 @@ class MemoryConsolidator:
             (time.perf_counter() - t0) * 1000,
             "ok",
             user_id=user_id,
-            count=expired + superseded + deduped + decayed,
+            count=expired + superseded + deduped + promoted + decayed,
         )
         return stats
 
     def run_all(self, backfill_per_user: int = 5) -> Dict[str, int]:
-        agg = {"users": 0, "expired": 0, "superseded": 0, "deduped": 0}
+        agg = {"users": 0, "expired": 0, "superseded": 0, "deduped": 0, "episodes_promoted": 0}
         for uid in self.store.get_distinct_user_ids():
             res = self.consolidate_user(uid, backfill_limit=backfill_per_user)
             agg["users"] += 1
             agg["expired"] += res["expired"]
             agg["superseded"] += res["superseded"]
             agg["deduped"] += res["deduped"]
+            agg["episodes_promoted"] += res.get("episodes_promoted", 0)
         return agg
 

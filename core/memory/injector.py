@@ -16,9 +16,9 @@ class MemoryInjector:
         self,
         store: MemoryStore,
         retriever: HybridRetriever,
-        core_token_budget: int = 150,
-        total_token_budget: int = 450,
-        max_relevant: int = 5,
+        core_token_budget: int = 180,
+        total_token_budget: int = 800,
+        max_relevant: int = 8,
     ):
         self.store = store
         self.retriever = retriever
@@ -77,6 +77,7 @@ class MemoryInjector:
         channel: str = "hud",
         embedding_timeout_s: Optional[float] = None,
         authoritative_name: Optional[str] = None,
+        entities: Optional[List[str]] = None,
     ) -> str:
         """Build `<memory>` fenced context block or empty string when memory is off."""
         t0 = time.perf_counter()
@@ -113,6 +114,16 @@ class MemoryInjector:
         relevant_lines: List[str] = []
         used_total_tokens = used_core_tokens
         if query and query.strip():
+            # Surface matched learned routines/procedures & entities if relevant
+            if hasattr(self.store, "match_procedure"):
+                proc = self.store.match_procedure(user_id, query)
+                if proc and proc.steps:
+                    routine_line = f"[routine:{proc.trigger_phrase}] " + " -> ".join(str(s) for s in proc.steps[:5])
+                    p_cost = estimate_tokens(routine_line) + 2
+                    if used_total_tokens + p_cost <= self.total_token_budget:
+                        relevant_lines.append(routine_line)
+                        used_total_tokens += p_cost
+
             hits = self.retriever.search(
                 user_id=user_id,
                 query=query,
@@ -121,6 +132,7 @@ class MemoryInjector:
                 use_embeddings=True,
                 embedding_timeout_s=embedding_timeout_s,
                 touch_access=True,
+                entities=entities,
             )
             for item in hits:
                 if item.id in included_ids:

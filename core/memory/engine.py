@@ -116,6 +116,7 @@ class MemoryEngine:
         channel: str = Channel.HUD.value,
         embedding_timeout_s: Optional[float] = None,
         authoritative_name: Optional[str] = None,
+        entities: Optional[List[str]] = None,
     ) -> str:
         """Build `<memory>` fenced context block quickly for prompt injection."""
         if not user_id:
@@ -131,6 +132,7 @@ class MemoryEngine:
             channel=channel,
             embedding_timeout_s=embedding_timeout_s,
             authoritative_name=auth_name,
+            entities=entities,
         )
 
     def observe(
@@ -350,6 +352,12 @@ class MemoryEngine:
                 }
 
         # 3. Settings voice/chat toggles
+        if re.search(r"\b(?:stop|disable|mute|no\s+more)\s+(?:proactive\s+)?suggesting\b|\bstop\s+suggestions\b", low):
+            self.store.update_memory_settings(user_id, {"proactive_suggestions_enabled": False})
+            return {"handled": True, "route": "memory", "response": "Understood. I'll stop proactive suggestions."}
+        if re.search(r"\b(?:resume|enable|start)\s+(?:proactive\s+)?suggesting\b|\benable\s+suggestions\b", low):
+            self.store.update_memory_settings(user_id, {"proactive_suggestions_enabled": True})
+            return {"handled": True, "route": "memory", "response": "Proactive suggestions re-enabled."}
         if re.search(r"\b(?:pause|stop)\s+learning\b", low):
             self.store.update_memory_settings(user_id, {"learning_paused": True})
             return {"handled": True, "route": "memory", "response": "Okay, I've paused background memory learning."}
@@ -377,21 +385,26 @@ class MemoryEngine:
                 "response": f"Snoozed '{rem.text}' for {mins} minute{'s' if mins != 1 else ''}.",
             }
 
-        # 5. Forget <thing>
+        # 5. Forget <thing> (hard-deletes matching memories, episodes, and procedures)
         forget_match = re.match(r"^(?:please\s+)?forget\s+(?:that\s+|about\s+)?(.+)$", raw, flags=re.I)
         if forget_match:
             target = forget_match.group(1).strip(" .!?")
             if not target:
                 return {"handled": True, "route": "memory", "response": "What would you like me to forget?"}
             hits = self.retriever.search(user_id, target, top_k=10, include_working=False, touch_access=False)
-            if not hits:
-                hits = self.store.list_memories(user_id, search=target, limit=10)
+            seen_hits = {h.id for h in hits}
+            for item in self.store.list_memories(user_id, search=target, limit=15):
+                if item.id not in seen_hits:
+                    hits.append(item)
+                    seen_hits.add(item.id)
             removed = 0
             for item in hits:
                 if item.type == MemoryType.WORKING.value:
                     continue
                 if self.store.forget_memory(user_id, item.id):
                     removed += 1
+            removed += self.store.forget_matching_episodes(user_id, target)
+            removed += self.store.delete_procedure(user_id, target)
             log_memory("forget", (time.perf_counter() - t0) * 1000, "ok", user_id=user_id, count=removed)
             if removed == 0:
                 return {"handled": True, "route": "memory", "response": f"I didn't find any stored memories about '{target}'."}
@@ -466,6 +479,12 @@ class MemoryEngine:
                 lines.append(desc)
             for h in hits:
                 lines.append(h.content)
+            for ep in self.store.list_episodes(user_id, limit=25):
+                if subject in ep.summary.lower():
+                    lines.append(f"[episode] {ep.summary}")
+            for pr in self.store.list_procedures(user_id, limit=25):
+                if subject in pr.trigger_phrase.lower():
+                    lines.append(f"[routine:{pr.trigger_phrase}] {' -> '.join(str(s) for s in pr.steps)}")
             if not lines:
                 return {
                     "handled": True,
@@ -711,8 +730,43 @@ class MemoryEngine:
     def update_settings(self, user_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
         return self.store.update_memory_settings(user_id, patch).to_dict()
 
+    def get_proactive_hint(
+        self,
+        user_id: Optional[str],
+        *,
+        is_casual_or_session_start: bool = False,
+        now: Optional[float] = None,
+    ) -> Optional[str]:
+        """Quietly surface an upcoming reminder or commitment at natural moments (never when disabled)."""
+        if not user_id or not is_casual_or_session_start:
+            return None
+        settings = self.store.get_memory_settings(user_id)
+        if not settings.memory_enabled or not settings.proactive_suggestions_enabled:
+            return None
+        cur = now if now is not None else time.time()
+        pending = self.store.list_reminders(user_id, status=ReminderStatus.PENDING.value, limit=10)
+        upcoming = [r for r in pending if cur <= r.due_at <= cur + 2 * 3600.0]
+        if upcoming:
+            rem = upcoming[0]
+            hhmm = datetime.fromtimestamp(rem.due_at).strftime("%I:%M %p").lstrip("0")
+            return f"Heads up: {rem.text} at {hhmm}."
+        return None
+
     def list_entities(self, user_id: str) -> List[Dict[str, Any]]:
         return self.store.list_entities(user_id)
+
+    def upsert_procedure(self, user_id: str, trigger_phrase: str, steps: List[Any]) -> Dict[str, Any]:
+        return self.store.upsert_procedure(user_id, trigger_phrase, steps).to_dict()
+
+    def list_procedures(self, user_id: str) -> List[Dict[str, Any]]:
+        return [p.to_dict() for p in self.store.list_procedures(user_id)]
+
+    def match_procedure(self, user_id: str, query: str) -> Optional[Dict[str, Any]]:
+        proc = self.store.match_procedure(user_id, query)
+        return proc.to_dict() if proc else None
+
+    def list_episodes(self, user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+        return [e.to_dict() for e in self.store.list_episodes(user_id, limit=limit)]
 
     def list_reminders(self, user_id: str, status: Optional[str] = None) -> List[Dict[str, Any]]:
         return [r.to_dict() for r in self.store.list_reminders(user_id, status=status)]
