@@ -1872,9 +1872,14 @@ def api_whatsapp_test(user):
         ),
         timeout=10.0,
     )
-    if isinstance(res, dict) and res.get("status") in ("sent", "ok"):
+    if isinstance(res, dict) and res.get("status") in ("success", "sent", "ok"):
         return jsonify({"status": "success", "message": "Test message sent to your verified WhatsApp number."})
-    return jsonify({"status": "error", "message": f"Test failed ({res.get('status') if isinstance(res, dict) else 'error'})."}), 502
+    reason = ""
+    if isinstance(res, dict):
+        reason = (res.get("error") or res.get("message") or res.get("status") or "").strip()
+    if not reason or reason == "error":
+        reason = "unknown_error"
+    return jsonify({"status": "error", "message": f"Test failed: {reason}"}), 502
 
 
 @app.route("/api/whatsapp/inbox/summary", methods=["GET"])

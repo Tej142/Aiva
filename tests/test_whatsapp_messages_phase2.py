@@ -328,7 +328,8 @@ class TestWhatsAppMessagesPhase2(unittest.TestCase):
 
         with patch.object(aiva_server, "db", self.db), \
              patch.object(aiva_server, "auth_service", self.auth), \
-             patch.object(aiva_server, "kernel", fake_kernel):
+             patch.object(aiva_server, "kernel", fake_kernel), \
+             patch.object(aiva_server, "run_async", side_effect=lambda coro, timeout=10.0: asyncio.run(coro)):
             client = aiva_server.app.test_client()
 
             # Unauthenticated /api/whatsapp/messages -> 401 (even if a companion device is connected!)
@@ -493,6 +494,45 @@ class TestWhatsAppMessagesPhase2(unittest.TestCase):
 
         self.assertEqual(res["status"], "error")
         self.assertIn("re_pair_required", res["message"])
+
+    def test_api_whatsapp_test_accepts_success_and_surfaces_disconnect_reason(self):
+        import aiva_server
+        import io
+        import urllib.error
+        from types import SimpleNamespace
+
+        self.db.upsert_verified_whatsapp_link(self.uid_a, "919900112233", verified_by_epoch=1, session_state="ACTIVE")
+        self.db.set_user_gate_state(self.uid_a, "active", access_epoch=1)
+
+        fake_kernel = SimpleNamespace(whatsapp_service=self.wa)
+        aiva_server.app.config["TESTING"] = True
+        headers = {"Authorization": f"Bearer {self.tokens_a['access_token']}"}
+
+        with patch.object(aiva_server, "db", self.db), \
+             patch.object(aiva_server, "auth_service", self.auth), \
+             patch.object(aiva_server, "kernel", fake_kernel), \
+             patch.object(aiva_server, "run_async", side_effect=lambda coro, timeout=10.0: asyncio.run(coro)):
+            client = aiva_server.app.test_client()
+
+            with patch("urllib.request.urlopen", lambda req, timeout=10.0: _FakeUrlopenResp()):
+                ok_resp = client.post("/api/whatsapp/test", headers=headers)
+            self.assertEqual(ok_resp.status_code, 200)
+            self.assertEqual(ok_resp.get_json()["status"], "success")
+
+            def _raise_503(req, timeout=10.0):
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    503,
+                    "Service Unavailable",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"error":"whatsapp_disconnected","message":"WhatsApp bridge is disconnected (re_pair_required)."}'),
+                )
+
+            with patch("urllib.request.urlopen", _raise_503):
+                err_resp = client.post("/api/whatsapp/test", headers=headers)
+            self.assertEqual(err_resp.status_code, 502)
+            self.assertIn("re_pair_required", err_resp.get_json()["message"])
+            self.assertNotEqual(err_resp.get_json()["message"], "Test failed (error).")
 
 
 if __name__ == "__main__":
