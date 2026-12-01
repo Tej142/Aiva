@@ -607,7 +607,7 @@ async function initMainView() {
         if (event.data.isListening) {
           titleVoicePill.style.display = 'inline-flex';
           if (titleVoiceText) {
-            titleVoiceText.textContent = event.data.state === 'follow_up' ? '🎙️ FOLLOW-UP' : '🎙️ LISTENING';
+            titleVoiceText.textContent = event.data.state === 'follow_up' ? 'FOLLOW-UP' : 'LISTENING';
           }
         } else {
           titleVoicePill.style.display = 'none';

@@ -18,7 +18,11 @@
 
         <div class="brand-section">
             <div class="brand-logo">
-                <div class="logo-inner">A</div>
+                <div class="logo-inner" aria-hidden="true">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+                        <path d="M12 3L4.5 20H8.1L9.7 16H14.3L15.9 20H19.5L12 3ZM10.7 13.2L12 9.7L13.3 13.2H10.7Z" fill="currentColor"/>
+                    </svg>
+                </div>
             </div>
             <div class="brand-text">
                 <h2>AIVA</h2>
@@ -84,7 +88,13 @@
                 <button class="mode-btn" id="btn-mode-allvoice" title="Continuous open microphone">All Voice</button>
             </div>
             <button class="voice-toggle-main" id="btn-toggle-voice">
-                <span class="mic-icon">🎙</span>
+                <span class="mic-icon" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                        <line x1="12" y1="19" x2="12" y2="23"/>
+                    </svg>
+                </span>
                 <span id="voice-btn-label">Voice Active</span>
             </button>
             <!-- Audio Frequency Component (Sidebar Monitor) -->
@@ -163,50 +173,56 @@
             <div class="chat-container">
                 <div class="chat-history" id="chat-messages">
                     <div class="message aiva-msg">
-                        <div class="msg-avatar">AI</div>
+                        <div class="msg-avatar" aria-hidden="true">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                                <path d="M12 3L4.5 20H8.1L9.7 16H14.3L15.9 20H19.5L12 3ZM10.7 13.2L12 9.7L13.3 13.2H10.7Z" fill="currentColor"/>
+                            </svg>
+                        </div>
                         <div class="msg-body">
                             <div class="msg-header">
-                                <span class="msg-sender">AIVA Intelligence</span>
-                                <span class="msg-time">Just now</span>
+                                <span class="msg-sender">AIVA</span>
+                                <span class="msg-time">Ready</span>
                             </div>
                             <div class="msg-text">
-                                System online. 17 API keys ready, vision enabled, multi-device routing active. How can I help you today?
+                                Online and ready across your desktop, voice, and messaging channels. Ask a question or issue a command to get started.
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- Voice Caption Bar & Audio Frequency Component -->
-                <div id="voice-caption-bar" class="voice-caption-bar hidden">
-                    <div class="caption-pulse"></div>
-                    <span class="caption-speaker" id="caption-speaker">AIVA</span>
-                    <span class="caption-text" id="caption-text">Listening...</span>
-                    <!-- Audio Frequency Visualizer Component -->
-                    <div id="audio-frequency-component" class="audio-frequency-component hidden" title="Live Audio Frequency Spectrum" aria-label="Audio frequency spectrum visualizer">
-                        <div class="frequency-bars" id="frequency-bars"></div>
-                        <span class="frequency-status-badge" id="frequency-status-badge">
-                            <span class="freq-live-dot"></span>
-                            <span id="frequency-status-text">LISTENING</span>
-                        </span>
+                <div class="chat-composer-dock">
+                    <!-- Voice Caption Bar & Audio Frequency Component -->
+                    <div id="voice-caption-bar" class="voice-caption-bar hidden">
+                        <div class="caption-pulse"></div>
+                        <span class="caption-speaker" id="caption-speaker">AIVA</span>
+                        <span class="caption-text" id="caption-text">Listening...</span>
+                        <!-- Audio Frequency Visualizer Component -->
+                        <div id="audio-frequency-component" class="audio-frequency-component hidden" title="Live Audio Frequency Spectrum" aria-label="Audio frequency spectrum visualizer">
+                            <div class="frequency-bars" id="frequency-bars"></div>
+                            <span class="frequency-status-badge" id="frequency-status-badge">
+                                <span class="freq-live-dot"></span>
+                                <span id="frequency-status-text">LISTENING</span>
+                            </span>
+                        </div>
                     </div>
-                </div>
-                <div class="chat-input-bar">
-                    <button class="icon-btn" id="btn-screen-context" title="Attach screen context">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    </button>
-                    <input type="text" id="user-prompt-input" placeholder="Type a command or ask anything..." autocomplete="off">
-                    <button class="icon-btn mic-btn" id="btn-mic-input" title="Voice input (Ctrl+Space)">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-                            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-                            <line x1="12" y1="19" x2="12" y2="23"/>
-                            <line x1="8" y1="23" x2="16" y2="23"/>
-                        </svg>
-                    </button>
-                    <button class="send-btn" id="btn-send-prompt">
-                        Send
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                    </button>
+                    <div class="chat-input-bar">
+                        <button class="icon-btn" id="btn-screen-context" title="Attach screen context">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                        </button>
+                        <input type="text" id="user-prompt-input" placeholder="Message AIVA or issue a command..." autocomplete="off">
+                        <button class="icon-btn mic-btn" id="btn-mic-input" title="Voice input (Ctrl+Space)">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                                <line x1="12" y1="19" x2="12" y2="23"/>
+                                <line x1="8" y1="23" x2="16" y2="23"/>
+                            </svg>
+                        </button>
+                        <button class="send-btn" id="btn-send-prompt">
+                            <span>Send</span>
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -463,158 +479,160 @@
 
         <!-- WhatsApp Settings & Contacts View -->
         <section class="tab-pane" id="whatsapp-view">
-            <div class="whatsapp-container" style="flex: 1; overflow-y: auto; padding: var(--space-6); display: flex; flex-direction: column; gap: var(--space-6);">
-                
-                <div class="pane-header" style="margin-bottom: var(--space-4); border-bottom: 1px solid var(--border); padding-bottom: var(--space-4); display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap;">
-                    <div>
-                        <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text);">WhatsApp Channel</h2>
-                        <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: var(--text-2);">Monitor Baileys bridge status, pair a WhatsApp device, and manage authorized contacts.</p>
+            <div class="wa-workspace">
+                <div class="wa-inner">
+                    <div class="wa-page-header">
+                        <div class="wa-page-heading">
+                            <h2>WhatsApp Channel</h2>
+                            <p>Monitor Baileys bridge health, pair AIVA's dedicated device, and manage trusted contacts.</p>
+                        </div>
+                        <div class="wa-page-actions">
+                            <button type="button" id="wa-btn-refresh-status" class="wa-btn wa-btn-secondary" title="Refresh WhatsApp Status">Refresh</button>
+                            <span id="wa-bridge-badge" class="tag-pill wa-status-pill-lg">Checking Bridge...</span>
+                        </div>
                     </div>
-                    <div style="display: flex; align-items: center; gap: var(--space-2);">
-                        <button type="button" id="wa-btn-refresh-status" class="wa-btn wa-btn-secondary" title="Refresh WhatsApp Status">Refresh</button>
-                        <span id="wa-bridge-badge" class="tag-pill" style="font-size: 0.75rem; padding: 4px 10px;">Checking Bridge...</span>
-                    </div>
-                </div>
 
-                <div class="wa-channel-grid">
-                    
-                    <!-- Left: Connection Status, Device Pairing Mode & Link Number Flow -->
-                    <div style="background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4);">
-                        <h3 style="margin: 0; font-size: 1rem; color: var(--text); font-weight: 600;">Bridge Status &amp; Pairing Mode</h3>
-                        
-                        <div id="wa-status-details" style="font-size: 0.85rem; color: var(--text-2); line-height: 1.5; background: var(--elevated); padding: var(--space-3); border-radius: var(--radius-sm); border: 1px solid var(--border);">
-                            Loading status...
+                    <div class="wa-channel-grid">
+                        <!-- Left: Connection Status, Device Pairing Mode & Link Number Flow -->
+                        <div class="wa-card">
+                            <div class="wa-card-head">
+                                <h3>Bridge Status &amp; Pairing</h3>
+                            </div>
+
+                            <div id="wa-status-details" class="wa-status-box">
+                                Loading status...
+                            </div>
+
+                            <!-- Device Pairing Mode Card -->
+                            <div class="wa-pair-panel" id="wa-pairing-panel">
+                                <div class="wa-pair-header">
+                                    <div>
+                                        <div class="wa-pair-title">Device Pairing Mode</div>
+                                        <div class="wa-pair-subtitle">Link AIVA's cloud bridge to WhatsApp without SSH or CLI.</div>
+                                    </div>
+                                    <span id="wa-pair-phase-badge" class="wa-phase-badge">Idle</span>
+                                </div>
+
+                                <div class="wa-pair-tabs" role="tablist" aria-label="WhatsApp Pairing Method">
+                                    <button type="button" class="wa-pair-tab active" id="wa-pair-tab-qr" data-mode="qr">QR Code Scan</button>
+                                    <button type="button" class="wa-pair-tab" id="wa-pair-tab-code" data-mode="code">Phone Number Code</button>
+                                </div>
+
+                                <div id="wa-pair-phone-row" class="wa-pair-phone-row" style="display: none;">
+                                    <label for="wa-pair-phone-input" class="wa-pair-label">WhatsApp Phone Number (country code + digits, no +)</label>
+                                    <input type="text" id="wa-pair-phone-input" class="wa-pair-input" placeholder="e.g. 919493867075" autocomplete="off">
+                                </div>
+
+                                <div class="wa-pair-actions">
+                                    <button type="button" id="wa-btn-pair-start" class="wa-btn wa-btn-primary">Start QR Pairing</button>
+                                    <button type="button" id="wa-btn-pair-cancel" class="wa-btn wa-btn-secondary" style="display: none;">Cancel</button>
+                                    <button type="button" id="wa-btn-pair-logout" class="wa-btn wa-btn-danger" title="Disconnect and clear saved WhatsApp credentials">Unpair / Reset</button>
+                                </div>
+
+                                <div id="wa-pair-owner-note" class="wa-pair-note" style="display: none;"></div>
+
+                                <div id="wa-pair-output" class="wa-pair-output" style="display: none;">
+                                    <div id="wa-pair-status-msg" class="wa-pair-status-msg"></div>
+
+                                    <div id="wa-pair-qr-box" class="wa-pair-qr-box" style="display: none;">
+                                        <div class="wa-pair-qr-frame">
+                                            <img id="wa-pair-qr-img" alt="WhatsApp QR Code">
+                                        </div>
+                                        <p class="wa-pair-hint">Open WhatsApp on your phone → <strong>Linked Devices</strong> → <strong>Link a Device</strong> → scan this QR code.</p>
+                                    </div>
+
+                                    <div id="wa-pair-code-box" class="wa-pair-code-box" style="display: none;">
+                                        <div class="wa-pair-code-row">
+                                            <span id="wa-pair-code-text" class="wa-pair-code-value">---- ----</span>
+                                            <button type="button" id="wa-btn-copy-pair-code" class="wa-btn wa-btn-secondary">Copy</button>
+                                        </div>
+                                        <p class="wa-pair-hint">Open WhatsApp → <strong>Linked Devices</strong> → <strong>Link a Device</strong> → <strong>Link with phone number instead</strong> → enter this 8-character code.</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="wa-section-divider"></div>
+
+                            <div class="wa-subcard-section">
+                                <h4 class="wa-subsection-title">Personal Account Number Linking</h4>
+                                <div class="wa-form-field">
+                                    <label for="wa-link-phone-input" class="wa-pair-label">Link a Personal Phone Number</label>
+                                    <div class="wa-inline-input-row">
+                                        <input type="text" id="wa-link-phone-input" class="wa-pair-input" placeholder="e.g. 919876543210 (digits only)">
+                                        <button type="button" id="wa-btn-start-link" class="wa-btn wa-btn-primary">Generate Code</button>
+                                    </div>
+                                </div>
+
+                                <!-- Generated Code Box -->
+                                <div id="wa-code-display" class="wa-code-banner" style="display: none;">
+                                    <div class="wa-code-banner-eyebrow">SEND THIS TO AIVA VIA WHATSAPP</div>
+                                    <div id="wa-code-text" class="wa-code-banner-value">------</div>
+                                    <div class="wa-code-banner-hint">
+                                        Send <code>LINK &lt;CODE&gt;</code> to AIVA's WhatsApp within 10 minutes.
+                                    </div>
+                                </div>
+
+                                <!-- Active Links List -->
+                                <div id="wa-active-links-list" class="wa-active-links-list"></div>
+                            </div>
                         </div>
 
-                        <!-- Device Pairing Mode Card -->
-                        <div class="wa-pair-panel" id="wa-pairing-panel">
-                            <div class="wa-pair-header">
+                        <!-- Right: Add & Manage Contacts -->
+                        <div class="wa-card">
+                            <div class="wa-card-head">
+                                <h3>Saved Contacts</h3>
+                            </div>
+
+                            <!-- Add Contact Inline Form -->
+                            <div class="wa-subcard">
+                                <div class="wa-subcard-title">Add Contact</div>
+                                <div class="wa-form-grid-2">
+                                    <input type="text" id="wa-new-name" class="wa-pair-input wa-input-compact" placeholder="Name (e.g. Dad)">
+                                    <input type="text" id="wa-new-phone" class="wa-pair-input wa-input-compact" placeholder="Phone (e.g. 919876543210)">
+                                </div>
+                                <input type="text" id="wa-new-aliases" class="wa-pair-input wa-input-compact" placeholder="Aliases (comma-separated, e.g. papa, nanna)">
+                                <div class="wa-subcard-footer">
+                                    <label class="wa-toggle-chip" for="wa-new-trusted">
+                                        <input type="checkbox" id="wa-new-trusted" checked>
+                                        <span>Trusted</span>
+                                    </label>
+                                    <button type="button" id="wa-btn-add-contact" class="wa-btn wa-btn-primary">Save Contact</button>
+                                </div>
+                            </div>
+
+                            <!-- Contacts List -->
+                            <div id="wa-contacts-list" class="wa-contacts-list"></div>
+                        </div>
+
+                        <!-- Recent WhatsApp Messages Card (Phase 2) -->
+                        <div class="wa-messages-card">
+                            <div class="wa-messages-header">
                                 <div>
-                                    <div class="wa-pair-title">Device Pairing Mode</div>
-                                    <div class="wa-pair-subtitle">Link AIVA's cloud bridge to WhatsApp without SSH or CLI.</div>
+                                    <div class="wa-pair-title">Recent WhatsApp Messages</div>
+                                    <div class="wa-pair-subtitle">Private, user-isolated inbox archive &amp; full-text search (masked numbers).</div>
                                 </div>
-                                <span id="wa-pair-phase-badge" class="wa-phase-badge">Idle</span>
-                            </div>
-
-                            <div class="wa-pair-tabs" role="tablist" aria-label="WhatsApp Pairing Method">
-                                <button type="button" class="wa-pair-tab active" id="wa-pair-tab-qr" data-mode="qr">QR Code Scan</button>
-                                <button type="button" class="wa-pair-tab" id="wa-pair-tab-code" data-mode="code">Phone Number Code</button>
-                            </div>
-
-                            <div id="wa-pair-phone-row" class="wa-pair-phone-row" style="display: none;">
-                                <label for="wa-pair-phone-input" class="wa-pair-label">WhatsApp Phone Number (country code + digits, no +)</label>
-                                <input type="text" id="wa-pair-phone-input" class="wa-pair-input" placeholder="e.g. 919493867075" autocomplete="off">
-                            </div>
-
-                            <div class="wa-pair-actions">
-                                <button type="button" id="wa-btn-pair-start" class="wa-btn wa-btn-primary">Start QR Pairing</button>
-                                <button type="button" id="wa-btn-pair-cancel" class="wa-btn wa-btn-secondary" style="display: none;">Cancel</button>
-                                <button type="button" id="wa-btn-pair-logout" class="wa-btn wa-btn-danger" title="Disconnect and clear saved WhatsApp credentials">Unpair / Reset</button>
-                            </div>
-
-                            <div id="wa-pair-owner-note" class="wa-pair-note" style="display: none;"></div>
-
-                            <div id="wa-pair-output" class="wa-pair-output" style="display: none;">
-                                <div id="wa-pair-status-msg" class="wa-pair-status-msg"></div>
-
-                                <div id="wa-pair-qr-box" class="wa-pair-qr-box" style="display: none;">
-                                    <div class="wa-pair-qr-frame">
-                                        <img id="wa-pair-qr-img" alt="WhatsApp QR Code">
-                                    </div>
-                                    <p class="wa-pair-hint">Open WhatsApp on your phone → <strong>Linked Devices</strong> → <strong>Link a Device</strong> → scan this QR code.</p>
-                                </div>
-
-                                <div id="wa-pair-code-box" class="wa-pair-code-box" style="display: none;">
-                                    <div class="wa-pair-code-row">
-                                        <span id="wa-pair-code-text" class="wa-pair-code-value">---- ----</span>
-                                        <button type="button" id="wa-btn-copy-pair-code" class="wa-btn wa-btn-secondary">Copy</button>
-                                    </div>
-                                    <p class="wa-pair-hint">Open WhatsApp → <strong>Linked Devices</strong> → <strong>Link a Device</strong> → <strong>Link with phone number instead</strong> → enter this 8-character code.</p>
+                                <div class="wa-messages-header-actions">
+                                    <span id="wa-unread-badge" class="wa-phase-badge">0 unread</span>
+                                    <button id="wa-btn-mark-all-read" class="wa-btn wa-btn-secondary" type="button">Mark All Read</button>
+                                    <button id="wa-btn-refresh-messages" class="wa-btn wa-btn-secondary" type="button">Refresh</button>
                                 </div>
                             </div>
-                        </div>
 
-                        <div class="wa-section-divider"></div>
-                        <h4 style="margin: 0; font-size: 0.9rem; color: var(--text); font-weight: 600;">Personal Account Number Linking</h4>
-
-                        <!-- Link Flow Form -->
-                        <div style="display: flex; flex-direction: column; gap: var(--space-2);">
-                            <label style="font-size: 0.85rem; font-weight: 500; color: var(--text-2);">Link a Phone Number</label>
-                            <div style="display: flex; gap: var(--space-2);">
-                                <input type="text" id="wa-link-phone-input" placeholder="e.g. 919876543210 (digits only)" style="flex: 1; background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 8px 12px; border-radius: var(--radius-sm); font-size: 0.85rem; outline: none;">
-                                <button id="wa-btn-start-link" style="background: var(--accent); color: #fff; border: none; padding: 8px 16px; border-radius: var(--radius-sm); font-size: 0.85rem; font-weight: 600; cursor: pointer;">Generate Code</button>
-                            </div>
-                        </div>
-
-                        <!-- Generated Code Box -->
-                        <div id="wa-code-display" style="display: none; background: rgba(99, 102, 241, 0.1); border: 1px dashed var(--accent); border-radius: var(--radius-sm); padding: var(--space-4); text-align: center;">
-                            <div style="font-size: 0.8rem; color: var(--text-2); margin-bottom: 4px;">SEND THIS TO AIVA VIA WHATSAPP</div>
-                            <div id="wa-code-text" style="font-size: 1.8rem; font-weight: 800; letter-spacing: 4px; color: #38bdf8; font-family: monospace;">------</div>
-                            <div style="font-size: 0.8rem; color: var(--text-2); margin-top: 8px;">
-                                Send <code style="background: var(--elevated); padding: 2px 6px; border-radius: 4px; color: var(--text);">LINK &lt;CODE&gt;</code> to AIVA's WhatsApp within 10 minutes.
-                            </div>
-                        </div>
-
-                        <!-- Active Links List -->
-                        <div id="wa-active-links-list" style="margin-top: var(--space-2); display: flex; flex-direction: column; gap: 8px;">
-                        </div>
-                    </div>
-
-                    <!-- Right: Add & Manage Contacts -->
-                    <div style="background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4);">
-                        <h3 style="margin: 0; font-size: 1rem; color: var(--text); font-weight: 600;">Saved Contacts</h3>
-                        
-                        <!-- Add Contact Inline Form -->
-                        <div style="background: var(--elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-3);">
-                            <div style="font-size: 0.85rem; font-weight: 600; color: var(--text);">Add Contact</div>
-                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2);">
-                                <input type="text" id="wa-new-name" placeholder="Name (e.g. Dad)" style="background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 6px 10px; border-radius: var(--radius-sm); font-size: 0.8rem; outline: none;">
-                                <input type="text" id="wa-new-phone" placeholder="Phone (e.g. 919876543210)" style="background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 6px 10px; border-radius: var(--radius-sm); font-size: 0.8rem; outline: none;">
-                            </div>
-                            <input type="text" id="wa-new-aliases" placeholder="Aliases (comma-separated, e.g. papa, nanna)" style="background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 6px 10px; border-radius: var(--radius-sm); font-size: 0.8rem; outline: none;">
-                            <div style="display: flex; justify-content: space-between; align-items: center;">
-                                <label style="font-size: 0.8rem; color: var(--text-2); display: flex; align-items: center; gap: 6px; cursor: pointer;">
-                                    <input type="checkbox" id="wa-new-trusted" checked>
-                                    <span>Trusted</span>
+                            <div class="wa-messages-toolbar">
+                                <input id="wa-msg-search-input" class="wa-pair-input" type="text" placeholder="Search messages (keywords, flight, biryani...)">
+                                <input id="wa-msg-contact-input" class="wa-pair-input wa-msg-contact-filter" type="text" placeholder="Contact name/alias (optional)">
+                                <label class="wa-msg-unread-toggle">
+                                    <input id="wa-msg-unread-only" type="checkbox">
+                                    <span>Unread only</span>
                                 </label>
-                                <button id="wa-btn-add-contact" style="background: linear-gradient(135deg, var(--accent), #38bdf8); color: #fff; border: none; padding: 6px 14px; border-radius: var(--radius-sm); font-size: 0.8rem; font-weight: 600; cursor: pointer;">Save Contact</button>
+                                <button id="wa-btn-search-messages" class="wa-btn wa-btn-primary" type="button">Search</button>
                             </div>
-                        </div>
 
-                        <!-- Contacts List -->
-                        <div id="wa-contacts-list" style="display: flex; flex-direction: column; gap: var(--space-2); max-height: 320px; overflow-y: auto;">
+                            <div id="wa-messages-list" class="wa-messages-list">
+                                <div class="wa-messages-empty">Loading archived WhatsApp messages...</div>
+                            </div>
                         </div>
                     </div>
-
-                    <!-- Recent WhatsApp Messages Card (Phase 2) -->
-                    <div class="wa-messages-card">
-                        <div class="wa-messages-header">
-                            <div>
-                                <div class="wa-pair-title">Recent WhatsApp Messages</div>
-                                <div class="wa-pair-subtitle">Private, user-isolated inbox archive &amp; FTS5 search (masked numbers).</div>
-                            </div>
-                            <div class="wa-messages-header-actions">
-                                <span id="wa-unread-badge" class="wa-phase-badge">0 unread</span>
-                                <button id="wa-btn-mark-all-read" class="wa-btn wa-btn-secondary" type="button">Mark All Read</button>
-                                <button id="wa-btn-refresh-messages" class="wa-btn wa-btn-secondary" type="button">Refresh</button>
-                            </div>
-                        </div>
-
-                        <div class="wa-messages-toolbar">
-                            <input id="wa-msg-search-input" class="wa-pair-input" type="text" placeholder="Search messages (keywords, flight, biryani...)">
-                            <input id="wa-msg-contact-input" class="wa-pair-input wa-msg-contact-filter" type="text" placeholder="Contact name/alias (optional)">
-                            <label class="wa-msg-unread-toggle">
-                                <input id="wa-msg-unread-only" type="checkbox">
-                                <span>Unread only</span>
-                            </label>
-                            <button id="wa-btn-search-messages" class="wa-btn wa-btn-primary" type="button">Search</button>
-                        </div>
-
-                        <div id="wa-messages-list" class="wa-messages-list">
-                            <div class="wa-messages-empty">Loading archived WhatsApp messages...</div>
-                        </div>
-                    </div>
-
                 </div>
             </div>
         </section>

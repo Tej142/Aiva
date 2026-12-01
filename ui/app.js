@@ -60,15 +60,17 @@ function showHudToast(message, type = 'info') {
         container.className = 'toast-container';
         document.body.appendChild(container);
     }
+    const normalizedType = ['success', 'error', 'warning', 'info'].includes(type) ? type : 'info';
     const toast = document.createElement('div');
-    toast.className = 'toast';
+    toast.className = `toast toast-${normalizedType}`;
     toast.textContent = message;
     container.appendChild(toast);
+    const ttlMs = normalizedType === 'error' || normalizedType === 'warning' ? 3800 : 2600;
     setTimeout(() => {
         toast.style.opacity = '0';
-        toast.style.transform = 'translateY(10px)';
-        setTimeout(() => toast.remove(), 250);
-    }, 2500);
+        toast.style.transform = 'translateY(-6px)';
+        setTimeout(() => toast.remove(), 220);
+    }, ttlMs);
 }
 
 // ---------------------------------------------------------------------
@@ -2665,35 +2667,26 @@ async function loadWhatsAppStatus() {
             const links = data.links || [];
             if (links.length > 0) {
                 const header = document.createElement('div');
-                header.style.fontSize = '0.8rem';
-                header.style.fontWeight = '600';
-                header.style.color = 'var(--text-2)';
-                header.textContent = 'Linked Numbers:';
+                header.className = 'wa-links-heading';
+                header.textContent = 'Linked Numbers';
                 activeLinksContainer.appendChild(header);
 
                 links.forEach(l => {
                     const row = document.createElement('div');
-                    row.style.display = 'flex';
-                    row.style.justifyContent = 'space-between';
-                    row.style.alignItems = 'center';
-                    row.style.padding = '6px 10px';
-                    row.style.background = 'var(--elevated)';
-                    row.style.borderRadius = 'var(--radius-sm)';
-                    row.style.fontSize = '0.8rem';
-                    row.style.border = '1px solid var(--border)';
+                    row.className = 'wa-link-row';
 
                     const isVer = l.status === 'verified';
                     const statusPill = isVer
-                        ? `<span style="color:var(--success); margin-left:6px;">● Verified</span>`
-                        : `<span style="color:var(--warning); margin-left:6px;">● Pending (${escapeWaHtml(l.link_code || '')})</span>`;
+                        ? `<span class="wa-link-badge verified">Verified</span>`
+                        : `<span class="wa-link-badge pending">Pending (${escapeWaHtml(l.link_code || '')})</span>`;
                     const phoneDisplay = l.phone_masked || (l.phone_e164 ? `+${l.phone_e164}` : '');
 
                     row.innerHTML = `
-                        <div>
-                            <strong>${escapeWaHtml(phoneDisplay)}</strong>
+                        <div class="wa-link-meta">
+                            <span class="wa-link-phone">${escapeWaHtml(phoneDisplay)}</span>
                             ${statusPill}
                         </div>
-                        <button class="wa-btn-unlink" data-phone="${escapeWaHtml(l.phone_e164)}" style="background:transparent; border:1px solid var(--border); color:var(--text-2); padding:3px 8px; border-radius:4px; font-size:0.75rem; cursor:pointer;">Unlink</button>
+                        <button type="button" class="wa-btn wa-btn-secondary wa-btn-xs wa-btn-unlink" data-phone="${escapeWaHtml(l.phone_e164)}">Unlink</button>
                     `;
                     activeLinksContainer.appendChild(row);
                 });
@@ -2730,44 +2723,46 @@ async function loadWhatsAppContacts() {
 
         list.innerHTML = '';
         if (contacts.length === 0) {
-            list.innerHTML = `<div style="font-size:0.8rem; color:var(--text-muted); text-align:center; padding:12px;">No contacts saved yet. Add one above or via WhatsApp chat.</div>`;
+            list.innerHTML = `<div class="wa-messages-empty">No contacts saved yet. Add one above or via WhatsApp chat.</div>`;
             return;
         }
 
         contacts.forEach(c => {
             const item = document.createElement('div');
-            item.style.display = 'flex';
-            item.style.justifyContent = 'space-between';
-            item.style.alignItems = 'center';
-            item.style.padding = '8px 12px';
-            item.style.background = 'var(--elevated)';
-            item.style.borderRadius = 'var(--radius-sm)';
-            item.style.border = '1px solid var(--border)';
-            item.style.fontSize = '0.8rem';
+            item.className = 'wa-contact-card';
 
+            const initial = escapeWaHtml((c.display_name || '?').trim().charAt(0).toUpperCase());
             const aliasesHtml = (c.aliases || []).map(a =>
-                `<span style="background:var(--accent-subtle); color:var(--accent-light); padding:1px 6px; border-radius:4px; font-size:0.7rem; margin-right:4px;">${escapeWaHtml(a)}</span>`
+                `<span class="wa-alias-chip">${escapeWaHtml(a)}</span>`
             ).join('');
 
             item.innerHTML = `
-                <div style="display:flex; flex-direction:column; gap:2px;">
-                    <div><strong>${escapeWaHtml(c.display_name)}</strong> <span style="color:var(--text-2); margin-left:6px;">+${escapeWaHtml(c.phone_e164)}</span></div>
-                    <div style="margin-top:2px;">${aliasesHtml}</div>
+                <div class="wa-contact-left">
+                    <div class="wa-contact-avatar">${initial}</div>
+                    <div class="wa-contact-info">
+                        <div class="wa-contact-title-row">
+                            <strong class="wa-contact-name">${escapeWaHtml(c.display_name)}</strong>
+                            <span class="wa-contact-phone">+${escapeWaHtml(c.phone_e164)}</span>
+                        </div>
+                        ${aliasesHtml ? `<div class="wa-contact-aliases">${aliasesHtml}</div>` : ''}
+                    </div>
                 </div>
-                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-                    <label style="display:flex; align-items:center; gap:4px; cursor:pointer; font-size:0.75rem; color:var(--text-2);" title="Send messages without confirmation prompt">
+                <div class="wa-contact-controls">
+                    <label class="wa-toggle-chip" title="Send messages without confirmation prompt">
                         <input type="checkbox" class="wa-toggle-trusted" data-id="${escapeWaHtml(c.id)}" ${c.trusted ? 'checked' : ''}>
                         <span>Trusted</span>
                     </label>
-                    <label style="display:flex; align-items:center; gap:4px; cursor:pointer; font-size:0.75rem; color:var(--text-2);" title="Notify when this contact sends an inbound WhatsApp message">
+                    <label class="wa-toggle-chip" title="Notify when this contact sends an inbound WhatsApp message">
                         <input type="checkbox" class="wa-toggle-notify" data-id="${escapeWaHtml(c.id)}" ${c.notify_inbound !== false ? 'checked' : ''}>
                         <span>Notify</span>
                     </label>
-                    <label style="display:flex; align-items:center; gap:4px; cursor:pointer; font-size:0.75rem; color:var(--text-2);" title="Priority contacts bypass quiet hours">
+                    <label class="wa-toggle-chip" title="Priority contacts bypass quiet hours">
                         <input type="checkbox" class="wa-toggle-priority" data-id="${escapeWaHtml(c.id)}" ${c.priority ? 'checked' : ''}>
                         <span>Priority</span>
                     </label>
-                    <button class="wa-btn-del-contact" data-id="${escapeWaHtml(c.id)}" style="background:transparent; border:none; color:var(--text-muted); cursor:pointer; font-size:0.9rem;" title="Delete Contact">✕</button>
+                    <button type="button" class="wa-btn-del-contact" data-id="${escapeWaHtml(c.id)}" title="Delete Contact" aria-label="Delete Contact">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
                 </div>
             `;
 
