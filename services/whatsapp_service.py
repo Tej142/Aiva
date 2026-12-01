@@ -367,7 +367,7 @@ class WhatsAppService:
             "POST",
             "/pair/start",
             payload={"mode": clean_mode, "phone": digits},
-            timeout=8.0,
+            timeout=10.0,
         )
         logger.info(f"[WhatsApp] stage=pair_start user={user['id']} mode={clean_mode} http={code}")
         if code >= 400:
@@ -628,6 +628,7 @@ class WhatsAppService:
         if delay_sec > 0:
             await asyncio.sleep(delay_sec)
 
+        import urllib.error
         import urllib.request
 
         target_jid = to_jid if (to_jid and "@" in to_jid) else f"{phone}@s.whatsapp.net"
@@ -657,6 +658,39 @@ class WhatsAppService:
 
             logger.info(f"[WhatsApp] stage=send to={mask_phone(phone)} duration_ms={duration_ms:.1f} status=ok")
             return {"status": "success", "bridge_response": bridge_resp}
+        except urllib.error.HTTPError as e:
+            duration_ms = (time.time() - t0) * 1000.0
+            raw_body = ""
+            try:
+                raw_body = e.read().decode("utf-8", errors="ignore")
+            except Exception:
+                raw_body = ""
+            err_data = {}
+            if raw_body:
+                try:
+                    parsed = json.loads(raw_body)
+                    if isinstance(parsed, dict):
+                        err_data = parsed
+                except Exception:
+                    pass
+            err_code = str(err_data.get("error") or "").strip()
+            err_msg = str(err_data.get("message") or "").strip()
+            if err_code == "whatsapp_disconnected":
+                friendly_err = err_msg or "WhatsApp bridge is disconnected. Open the WhatsApp tab to re-pair."
+            else:
+                friendly_err = err_msg or err_code or str(e)
+            if user_id:
+                self.db.log_whatsapp_event(user_id, "outbound", "send", "error", duration_ms)
+            logger.error(
+                f"[WhatsApp] stage=send to={mask_phone(phone)} duration_ms={duration_ms:.1f} "
+                f"status=error http={e.code} code={err_code or 'http_error'}"
+            )
+            return {
+                "status": "error",
+                "error": friendly_err,
+                "error_code": err_code or f"http_{e.code}",
+                "http_status": e.code,
+            }
         except Exception as e:
             duration_ms = (time.time() - t0) * 1000.0
             if user_id:

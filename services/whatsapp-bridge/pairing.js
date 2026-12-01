@@ -1,10 +1,10 @@
 import * as baileys from '@whiskeysockets/baileys';
+import { resolveWaVersion, invalidateWaVersionCache, getBridgeBrowser } from './wa-version.js';
+
 const {
   makeWASocket: _namedMakeWASocket,
   useMultiFileAuthState,
-  DisconnectReason,
-  fetchLatestBaileysVersion,
-  Browsers
+  DisconnectReason
 } = baileys;
 const makeWASocket =
   typeof _namedMakeWASocket === 'function'
@@ -149,7 +149,7 @@ export function createPairingManager({ authDir, logger, onBeforeStart, onPaired,
     const { state: authState, saveCreds } = await useMultiFileAuthState(authDir);
     if (token !== activeToken) return;
 
-    const { version } = await fetchLatestBaileysVersion();
+    const { version } = await resolveWaVersion();
     if (token !== activeToken) return;
 
     closePairingSocket();
@@ -159,7 +159,7 @@ export function createPairingManager({ authDir, logger, onBeforeStart, onPaired,
       logger: silentLogger,
       printQRInTerminal: false,
       auth: authState,
-      browser: Browsers.macOS('Desktop'),
+      browser: getBridgeBrowser(),
       syncFullHistory: false,
       markOnlineOnConnect: false
     });
@@ -308,6 +308,10 @@ export function createPairingManager({ authDir, logger, onBeforeStart, onPaired,
             error: 'Pairing was rejected or expired (401). Start pairing again.'
           });
           return;
+        }
+
+        if (statusCode === 405 || statusCode === 428) {
+          invalidateWaVersionCache();
         }
 
         const withinWindow = state.expires_at && Date.now() < state.expires_at;

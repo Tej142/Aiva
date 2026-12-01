@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import pino from 'pino';
 import { patchBaileys } from './patch-baileys.js';
+import { resolveWaVersion, invalidateWaVersionCache, getBridgeBrowser } from './wa-version.js';
 
 // Apply Baileys LID + decode-wa-message patches BEFORE dynamically importing @whiskeysockets/baileys
 // (Static ES imports hoist ahead of top-level statements and would load unpatched modules on first boot.)
@@ -17,8 +18,6 @@ const {
   DisconnectReason,
   useMultiFileAuthState,
   downloadMediaMessage,
-  fetchLatestBaileysVersion,
-  Browsers,
   S_WHATSAPP_NET,
   getBinaryNodeChild,
   getBinaryNodeChildren
@@ -65,6 +64,7 @@ let connectionState = 'connecting';
 let lastError = null;
 let pairedPhone = '';
 let reconnectAttempts = 0;
+let reconnectTimer = null;
 const sentMessageIds = new Set();
 const messageStore = new Map(); // id -> proto.IMessage for decryption retry
 const mediaMsgStore = new Map(); // id -> full WAMessage for lazy /media/download
@@ -270,7 +270,15 @@ async function getPairingManager() {
   return _pairingManagerPromise;
 }
 
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
 function detachMainSocket() {
+  clearReconnectTimer();
   const current = sock;
   sock = null;
   if (!current) return;
@@ -339,27 +347,42 @@ function safeCompare(a, b) {
 // BAILEYS WHATSAPP CONNECTION
 // ─────────────────────────────────────────────────────────────────
 async function connectToWhatsApp() {
+  clearReconnectTimer();
+  const activePairingState = _pairingManagerPromise
+    ? (await _pairingManagerPromise).getState()
+    : null;
+  if (activePairingState?.active) {
+    connectionState = 'pairing';
+    return;
+  }
+
   if (sock) {
-    try {
-      sock.ws?.close();
-      sock.end?.();
-    } catch (_) {}
-    sock = null;
+    detachMainSocket();
   }
   connectionState = 'connecting';
   lastError = null;
 
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
-  const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1015901307] }));
+  if (!state?.creds?.registered) {
+    isConnected = false;
+    connectionState = 're_pair_required';
+    pairedPhone = AIVA_WHATSAPP_NUMBER || '';
+    reconnectAttempts = 0;
+    console.log('[WhatsAppBridge] No registered WhatsApp credentials found. Waiting for pairing...');
+    return;
+  }
 
-  sock = makeWASocket({
+  const { version, source } = await resolveWaVersion();
+  console.log(`[WhatsAppBridge] Connecting with WA Web v${version.join('.')} (${source})...`);
+
+  const currentSock = makeWASocket({
     version,
     auth: state,
     logger,
     printQRInTerminal: false,
     syncFullHistory: false,
     markOnlineOnConnect: true,
-    browser: Browsers.macOS('Desktop'),
+    browser: getBridgeBrowser(),
     getMessage: async (key) => {
       if (key?.id && messageStore.has(key.id)) {
         return messageStore.get(key.id);
@@ -367,10 +390,12 @@ async function connectToWhatsApp() {
       return undefined;
     }
   });
+  sock = currentSock;
 
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('connection.update', async (update) => {
+    if (sock !== currentSock) return;
     const { connection, lastDisconnect, qr } = update;
 
     if (connection === 'close') {
@@ -380,17 +405,43 @@ async function connectToWhatsApp() {
       lastError = errorMsg;
       console.error('[WhatsAppBridge] Disconnect details:', JSON.stringify(lastDisconnect?.error, Object.getOwnPropertyNames(lastDisconnect?.error || {})));
 
-      if (statusCode === DisconnectReason.loggedOut) {
+      if (statusCode === DisconnectReason.loggedOut || statusCode === 401 || !state?.creds?.registered) {
         connectionState = 're_pair_required';
-        console.error('[WhatsAppBridge] ❌ Logged out from WhatsApp (401). Re-pair is required. Run `npm run pair`.');
+        console.error('[WhatsAppBridge] ❌ Logged out or unregistered from WhatsApp (401). Re-pair is required.');
         return;
       }
 
+      const pairingNow = _pairingManagerPromise ? (await _pairingManagerPromise).getState() : null;
+      if (pairingNow?.active) {
+        connectionState = 'pairing';
+        return;
+      }
+
+      if (statusCode === 405 || statusCode === 428) {
+        invalidateWaVersionCache();
+      }
+
       connectionState = 'disconnected';
+      if (statusCode === DisconnectReason.restartRequired || statusCode === 515) {
+        console.log('[WhatsAppBridge] Stream restart required (515). Reconnecting in 0.8s...');
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          connectToWhatsApp().catch((err) => {
+            console.error('[WhatsAppBridge] Reconnect failed:', err);
+          });
+        }, 800);
+        return;
+      }
+
       reconnectAttempts++;
       const delayMs = Math.min(1000 * Math.pow(1.5, reconnectAttempts), 30000);
       console.warn(`[WhatsAppBridge] Disconnected (${statusCode || errorMsg}). Reconnecting in ${(delayMs / 1000).toFixed(1)}s (attempt ${reconnectAttempts})...`);
-      setTimeout(connectToWhatsApp, delayMs);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connectToWhatsApp().catch((err) => {
+          console.error('[WhatsAppBridge] Reconnect failed:', err);
+        });
+      }, delayMs);
     } else if (connection === 'open') {
       isConnected = true;
       connectionState = 'connected';
@@ -714,9 +765,9 @@ const server = http.createServer(async (req, res) => {
       const mgr = await getPairingManager();
       await mgr.start({ mode, phone, clearAuth: true });
 
-      // Wait briefly (up to 4s) for initial QR SVG or 8-char pairing code so first UI frame renders immediately
+      // Wait briefly (up to 6s) for initial QR SVG or 8-char pairing code so first UI frame renders immediately
       const waitStart = Date.now();
-      while (Date.now() - waitStart < 4000) {
+      while (Date.now() - waitStart < 6000) {
         const cur = mgr.getState();
         if (cur.phase === 'qr_ready' || cur.phase === 'code_ready' || cur.phase === 'error' || cur.phase === 'paired') {
           break;

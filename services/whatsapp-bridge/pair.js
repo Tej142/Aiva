@@ -5,14 +5,13 @@ import dotenv from 'dotenv';
 import pino from 'pino';
 import qrcode from 'qrcode-terminal';
 import { patchBaileys } from './patch-baileys.js';
+import { resolveWaVersion, getBridgeBrowser } from './wa-version.js';
 
 patchBaileys();
 
 import baileysPackage, {
   DisconnectReason,
-  useMultiFileAuthState,
-  fetchLatestBaileysVersion,
-  Browsers
+  useMultiFileAuthState
 } from '@whiskeysockets/baileys';
 
 const makeWASocket = typeof baileysPackage === 'function'
@@ -58,7 +57,7 @@ if (!AIVA_WHATSAPP_NUMBER) {
 
 async function startPairing() {
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
-  const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1015901307] }));
+  const { version } = await resolveWaVersion();
 
   const sock = makeWASocket({
     version,
@@ -66,7 +65,7 @@ async function startPairing() {
     logger: pino({ level: 'silent' }),
     printQRInTerminal: false,
     syncFullHistory: false,
-    browser: Browsers.macOS('Desktop')
+    browser: getBridgeBrowser()
   });
 
   let isFullyRegistered = false;

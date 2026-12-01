@@ -472,6 +472,28 @@ class TestWhatsAppMessagesPhase2(unittest.TestCase):
         self.assertNotIn("919876540001", joined_logs)
         self.assertNotIn("with all secrets", joined_logs)
 
+    def test_send_surfaces_bridge_503_disconnected_json_reason(self):
+        import io
+        import urllib.error
+
+        self.db.upsert_verified_whatsapp_link(self.uid_a, "919900112233", verified_by_epoch=1, session_state="ACTIVE")
+        self.db.set_user_gate_state(self.uid_a, "active", access_epoch=1)
+
+        def _raise_503(req, timeout=10.0):
+            raise urllib.error.HTTPError(
+                req.full_url,
+                503,
+                "Service Unavailable",
+                hdrs=None,
+                fp=io.BytesIO(b'{"error":"whatsapp_disconnected","message":"WhatsApp bridge is disconnected (re_pair_required)."}'),
+            )
+
+        with patch("urllib.request.urlopen", _raise_503):
+            res = asyncio.run(self.wa.send_to_contact(self.uid_a, "Dad", "Hello there"))
+
+        self.assertEqual(res["status"], "error")
+        self.assertIn("re_pair_required", res["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

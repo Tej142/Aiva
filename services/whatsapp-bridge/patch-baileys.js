@@ -12,8 +12,10 @@ export function patchBaileys() {
   const msPath = path.resolve(__dirname, 'node_modules/@whiskeysockets/baileys/lib/Socket/messages-send.js');
   if (fs.existsSync(msPath)) {
     let msContent = fs.readFileSync(msPath, 'utf8');
+    let msModified = false;
 
-    const needle1 = `                const { user: meUser } = (0, WABinary_1.jidDecode)(meId);
+    if (!msContent.includes('isExactSenderDevice')) {
+      const needle1 = `                const { user: meUser } = (0, WABinary_1.jidDecode)(meId);
                 if (!participant) {
                     devices.push({ user });
                     if (user !== meUser) {
@@ -75,24 +77,26 @@ export function patchBaileys() {
                 for (const { user, device } of filteredDevices) {
                     const isMe = user === meUser || (meLidUser && user === meLidUser);`;
 
-    if (msContent.includes(needle1)) {
-      msContent = msContent.replace(needle1, replacement1);
-      anyModified = true;
-    } else if (msContent.includes(needle_prev)) {
-      msContent = msContent.replace(needle_prev, replacement1);
-      anyModified = true;
+      if (msContent.includes(needle1)) {
+        msContent = msContent.replace(needle1, replacement1);
+        msModified = true;
+      } else if (msContent.includes(needle_prev)) {
+        msContent = msContent.replace(needle_prev, replacement1);
+        msModified = true;
+      }
+
+      const needle2 = `else if ((0, WABinary_1.areJidsSameUser)(participant.jid, meId)) {`;
+      const replacement2 = `else if ((0, WABinary_1.areJidsSameUser)(participant.jid, meId) || (0, WABinary_1.areJidsSameUser)(participant.jid, authState.creds.me?.lid)) {`;
+      if (msContent.includes(needle2)) {
+        msContent = msContent.replace(needle2, replacement2);
+        msModified = true;
+      }
     }
 
-    const needle2 = `else if ((0, WABinary_1.areJidsSameUser)(participant.jid, meId)) {`;
-    const replacement2 = `else if ((0, WABinary_1.areJidsSameUser)(participant.jid, meId) || (0, WABinary_1.areJidsSameUser)(participant.jid, authState.creds.me?.lid)) {`;
-    if (msContent.includes(needle2)) {
-      msContent = msContent.replace(needle2, replacement2);
-      anyModified = true;
-    }
-
-    if (anyModified) {
+    if (msModified) {
       fs.writeFileSync(msPath, msContent, 'utf8');
       console.log('[WhatsAppBridge] Patched Baileys messages-send.js (LID & companion device filtering)');
+      anyModified = true;
     }
   }
 
@@ -128,17 +132,18 @@ export function patchBaileys() {
     }
   }
 
-  // 3. Patch Baileys decode-wa-message.js to preserve sender_pn / sender_lid / participant_pn on key
+  // 3. Patch Baileys decode-wa-message.js to preserve sender_pn / sender_lid / participant_pn on key (Baileys 6.x; native in 7.x)
   const dwmPath = path.resolve(__dirname, 'node_modules/@whiskeysockets/baileys/lib/Utils/decode-wa-message.js');
   if (fs.existsSync(dwmPath)) {
     let dwmContent = fs.readFileSync(dwmPath, 'utf8');
-    const dwmNeedle = `    const key = {
+    if (!dwmContent.includes('remoteJidAlt')) {
+      const dwmNeedle = `    const key = {
         remoteJid: chatId,
         fromMe,
         id: msgId,
         participant
     };`;
-    const dwmReplacement = `    const stanzaAttrs = (stanza && stanza.attrs) || {};
+      const dwmReplacement = `    const stanzaAttrs = (stanza && stanza.attrs) || {};
     const key = {
         remoteJid: chatId,
         fromMe,
@@ -150,11 +155,12 @@ export function patchBaileys() {
         participantLid: stanzaAttrs.participant_lid,
         remoteJidAlt: stanzaAttrs.sender_pn || stanzaAttrs.recipient_pn || stanzaAttrs.peer_recipient_pn
     };`;
-    if (dwmContent.includes(dwmNeedle)) {
-      dwmContent = dwmContent.replace(dwmNeedle, dwmReplacement);
-      fs.writeFileSync(dwmPath, dwmContent, 'utf8');
-      console.log('[WhatsAppBridge] Patched Baileys decode-wa-message.js (preserve senderPn/senderLid)');
-      anyModified = true;
+      if (dwmContent.includes(dwmNeedle)) {
+        dwmContent = dwmContent.replace(dwmNeedle, dwmReplacement);
+        fs.writeFileSync(dwmPath, dwmContent, 'utf8');
+        console.log('[WhatsAppBridge] Patched Baileys decode-wa-message.js (preserve senderPn/senderLid)');
+        anyModified = true;
+      }
     }
   }
 
