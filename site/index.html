@@ -40,57 +40,126 @@
   <main id="main-content">
     <section class="hero" id="top" aria-labelledby="hero-title">
       <div class="hero-art-wrap" aria-hidden="true">
-        <svg class="hero-art-svg" viewBox="0 0 920 270" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <svg class="hero-art-svg" viewBox="0 0 1440 560" preserveAspectRatio="xMidYMax slice" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
-            <linearGradient id="fujiSun" x1="460" y1="30" x2="460" y2="146" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#E97462"/>
-              <stop offset="100%" stop-color="#F6B8A7" stop-opacity="0.72"/>
+            <linearGradient id="fujiSun" x1="720" y1="38" x2="720" y2="218" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#EE8472" stop-opacity="0.94"/>
+              <stop offset="68%" stop-color="#F4ACA0" stop-opacity="0.72"/>
+              <stop offset="100%" stop-color="#FBF3EE" stop-opacity="0.08"/>
             </linearGradient>
-            <linearGradient id="fujiSlope" x1="460" y1="102" x2="460" y2="248" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#756C72"/>
-              <stop offset="55%" stop-color="#A89C9F" stop-opacity="0.78"/>
+            <linearGradient id="ridgeBack" x1="720" y1="204" x2="720" y2="415" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#DFCFC9" stop-opacity="0.52"/>
+              <stop offset="65%" stop-color="#EADCD6" stop-opacity="0.68"/>
               <stop offset="100%" stop-color="#FBF3EE" stop-opacity="0"/>
             </linearGradient>
-            <linearGradient id="mistRidge" x1="460" y1="158" x2="460" y2="262" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#D9CBC6" stop-opacity="0.65"/>
+            <linearGradient id="ridgeMid" x1="720" y1="236" x2="720" y2="440" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#CDBAB4" stop-opacity="0.62"/>
+              <stop offset="72%" stop-color="#DFCFC9" stop-opacity="0.74"/>
               <stop offset="100%" stop-color="#FBF3EE" stop-opacity="0"/>
             </linearGradient>
+            <linearGradient id="ridgeFore" x1="720" y1="274" x2="720" y2="475" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#B9A39D" stop-opacity="0.6"/>
+              <stop offset="65%" stop-color="#D7C4BD" stop-opacity="0.62"/>
+              <stop offset="100%" stop-color="#FBF3EE" stop-opacity="0"/>
+            </linearGradient>
+            <linearGradient id="fujiSlope" x1="720" y1="108" x2="720" y2="395" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#766B70"/>
+              <stop offset="46%" stop-color="#9B8E92" stop-opacity="0.88"/>
+              <stop offset="80%" stop-color="#DFD1CB" stop-opacity="0.42"/>
+              <stop offset="100%" stop-color="#FBF3EE" stop-opacity="0"/>
+            </linearGradient>
+            <linearGradient id="mistBand" x1="720" y1="0" x2="720" y2="1" gradientUnits="objectBoundingBox">
+              <stop offset="0%" stop-color="#FBF3EE" stop-opacity="0"/>
+              <stop offset="50%" stop-color="#FBF3EE" stop-opacity="0.78"/>
+              <stop offset="100%" stop-color="#FBF3EE" stop-opacity="0"/>
+            </linearGradient>
+            <linearGradient id="toriiHill" x1="856" y1="286" x2="856" y2="410" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#B29B95" stop-opacity="0.82"/>
+              <stop offset="70%" stop-color="#DAC8C1" stop-opacity="0.48"/>
+              <stop offset="100%" stop-color="#FBF3EE" stop-opacity="0"/>
+            </linearGradient>
+            <linearGradient id="baseCreamFade" x1="720" y1="255" x2="720" y2="560" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FBF3EE" stop-opacity="0"/>
+              <stop offset="36%" stop-color="#FBF3EE" stop-opacity="0.58"/>
+              <stop offset="68%" stop-color="#FBF3EE" stop-opacity="0.94"/>
+              <stop offset="100%" stop-color="#FBF3EE" stop-opacity="1"/>
+            </linearGradient>
+            <pattern id="heroWavePattern" x="0" y="0" width="56" height="28" patternUnits="userSpaceOnUse">
+              <circle cx="28" cy="0" r="24" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="28" cy="0" r="17" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="28" cy="0" r="10" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="0" cy="14" r="24" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="0" cy="14" r="17" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="0" cy="14" r="10" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="56" cy="14" r="24" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="56" cy="14" r="17" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="56" cy="14" r="10" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="28" cy="28" r="24" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="28" cy="28" r="17" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="28" cy="28" r="10" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="0" cy="42" r="24" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="0" cy="42" r="17" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="56" cy="42" r="24" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+              <circle cx="56" cy="42" r="17" fill="#FBF3EE" stroke="#DCCBC2" stroke-width="1.15"/>
+            </pattern>
+            <linearGradient id="waveFadeMask" x1="0" y1="490" x2="0" y2="560" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+              <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+              <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+            </linearGradient>
+            <mask id="heroWaveMask">
+              <rect x="0" y="490" width="1440" height="70" fill="url(#waveFadeMask)"/>
+            </mask>
           </defs>
 
-          <!-- Rising Sun -->
-          <circle cx="460" cy="96" r="54" fill="url(#fujiSun)"/>
+          <!-- 1. Coral Sun (Back Layer) -->
+          <circle cx="720" cy="126" r="84" fill="url(#fujiSun)"/>
 
-          <!-- Soft Left & Right Horizon Clouds -->
-          <g class="cloud-drift-left" opacity="0.65">
-            <path d="M126 106H240M148 116H264M182 98H218" stroke="#E8C5BA" stroke-width="2" stroke-linecap="round"/>
-            <path d="M104 124H200" stroke="#E8C5BA" stroke-width="1.5" stroke-linecap="round"/>
+          <!-- Slow-Drifting Clouds Near Sun -->
+          <g class="cloud-drift-left" opacity="0.7">
+            <path d="M562 104H634M582 115H648M596 93H626" stroke="#E8C5BA" stroke-width="2" stroke-linecap="round"/>
           </g>
-          <g class="cloud-drift-right" opacity="0.65">
-            <path d="M674 104H782M654 114H758M702 95H740" stroke="#E8C5BA" stroke-width="2" stroke-linecap="round"/>
-            <path d="M716 123H808" stroke="#E8C5BA" stroke-width="1.5" stroke-linecap="round"/>
+          <g class="cloud-drift-right" opacity="0.7">
+            <path d="M806 108H878M792 119H860M822 96H854" stroke="#E8C5BA" stroke-width="2" stroke-linecap="round"/>
           </g>
 
-          <!-- Distant Soft Foothills -->
-          <path d="M60 250C190 210 310 194 460 190C610 194 730 210 860 250V268H60V250Z" fill="url(#mistRidge)"/>
+          <!-- 2. Distant Flanking Rose-Grey Ridge Layer 1 -->
+          <path d="M-40 306C90 270 215 242 360 236C475 232 585 262 720 266C855 262 965 232 1080 236C1225 242 1350 270 1480 306V425H-40V306Z" fill="url(#ridgeBack)"/>
 
-          <!-- Mount Fuji Main Silhouette (Compact & Balanced) -->
-          <path d="M188 246C296 208 380 156 440 106C450 98 470 98 480 106C540 156 624 208 732 246L460 256L188 246Z" fill="url(#fujiSlope)"/>
+          <!-- Thin Mist Band Between Layer 1 and Fuji -->
+          <rect x="0" y="246" width="1440" height="44" fill="url(#mistBand)"/>
 
-          <!-- Mount Fuji Snow Cap & Ridge Facets -->
-          <path d="M440 106C450 98 470 98 480 106L509 133L491 129L482 141L471 129L458 145L447 131L432 142L419 130L440 106Z" fill="#FFFDFB"/>
-          <path d="M459 108L470 129L458 145L448 131L459 108Z" fill="#EFE4DF" opacity="0.72"/>
+          <!-- 3. Centered Mount Fuji (55% Width on Desktop) + Snow Cap -->
+          <path d="M322 360C458 306 582 218 686 118C702 104 738 104 754 118C858 218 982 306 1118 360L720 390L322 360Z" fill="url(#fujiSlope)"/>
+          <path d="M686 118C702 104 738 104 754 118L794 159L770 154L756 172L738 154L720 179L704 158L683 174L664 157L686 118Z" fill="#FFFDFB"/>
+          <path d="M720 119L737 154L720 179L705 158L720 119Z" fill="#EFE4DF" opacity="0.74"/>
 
-          <!-- Foreground Low Mist Band -->
-          <ellipse cx="460" cy="240" rx="310" ry="22" fill="#FBF3EE" opacity="0.78"/>
+          <!-- 4. Mid Flanking Ridge Layer 2 (Slightly Darker Rose-Grey) -->
+          <path d="M-40 362C110 314 245 274 395 272C495 270 585 312 680 338V445H-40V362Z" fill="url(#ridgeMid)"/>
+          <path d="M1480 362C1330 314 1195 274 1045 272C945 270 855 312 760 338V445H1480V362Z" fill="url(#ridgeMid)"/>
 
-          <!-- Small Vermilion Torii Gate (Left Foothill) -->
-          <g transform="translate(132, 168)" opacity="0.9">
-            <path d="M0 4C18 8 44 8 62 4L60 0C43 4 19 4 2 0L0 4Z" fill="#C85A4B"/>
-            <rect x="6" y="13" width="50" height="4" rx="1" fill="#C85A4B"/>
-            <rect x="13" y="4" width="4.5" height="42" rx="1" fill="#C85A4B"/>
-            <rect x="44.5" y="4" width="4.5" height="42" rx="1" fill="#C85A4B"/>
-            <rect x="29.5" y="4" width="3" height="9" fill="#C85A4B"/>
+          <!-- Thin Mist Band Between Layer 2 and Layer 3 -->
+          <rect x="0" y="312" width="1440" height="36" fill="url(#mistBand)"/>
+
+          <!-- 5. Closer Flanking Ridge Layer 3 -->
+          <path d="M-40 406C95 356 230 322 380 322C478 322 560 352 645 380V480H-40V406Z" fill="url(#ridgeFore)"/>
+          <path d="M1480 406C1345 356 1210 322 1060 322C962 322 880 352 795 380V480H1480V406Z" fill="url(#ridgeFore)"/>
+
+          <!-- 6. Foreground Right Hill + Vermilion Torii Close to Mountain -->
+          <path d="M715 415C776 356 822 292 864 292C906 292 952 340 1030 415Z" fill="url(#toriiHill)"/>
+          <g transform="translate(833, 250)" opacity="0.93">
+            <path d="M0 3.8C14 7 34 7 48 3.8L46.2 0C33 3.2 15 3.2 1.8 0L0 3.8Z" fill="#C85A4B"/>
+            <rect x="4.5" y="11.5" width="39" height="3.4" rx="0.9" fill="#C85A4B"/>
+            <rect x="10.2" y="3.8" width="3.8" height="38" rx="0.9" fill="#C85A4B"/>
+            <rect x="34" y="3.8" width="3.8" height="38" rx="0.9" fill="#C85A4B"/>
+            <rect x="22.8" y="3.8" width="2.4" height="7.8" fill="#C85A4B"/>
           </g>
+
+          <!-- Warm Cream Foreground Fade for Strong Typography Contrast -->
+          <rect x="0" y="255" width="1440" height="305" fill="url(#baseCreamFade)"/>
+
+          <!-- 7. Subtle Seigaiha Wave Band Along Bottom Edge -->
+          <rect x="0" y="490" width="1440" height="70" fill="url(#heroWavePattern)" mask="url(#heroWaveMask)"/>
         </svg>
       </div>
 

@@ -258,28 +258,39 @@ a {
   color: var(--text-primary);
 }
 
-/* Hero Section + Fuji Artwork */
+/* Hero Section + Panoramic Fuji Artwork */
 .hero {
   position: relative;
-  padding: 28px 0 52px;
+  width: 100%;
+  min-height: clamp(460px, calc(100vh - 69px), 720px);
+  max-height: calc(100vh - 69px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding: clamp(130px, 22vh, 220px) 0 clamp(44px, 7vh, 84px);
   text-align: center;
   overflow: hidden;
   scroll-margin-top: 84px;
 }
 
 .hero-art-wrap {
-  position: relative;
-  max-width: 780px;
-  margin: 0 auto -30px;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
   user-select: none;
+  z-index: 0;
 }
 
 .hero-art-svg {
+  position: absolute;
+  left: 0;
+  bottom: 0;
   display: block;
   width: 100%;
-  height: auto;
-  max-height: 235px;
+  height: 100%;
 }
 
 .cloud-drift-left {
@@ -317,11 +328,12 @@ a {
   margin: 0;
   font-family: var(--font-display);
   font-weight: 300;
-  font-size: clamp(2.15rem, 5.4vw, 3.35rem);
+  font-size: clamp(2.1rem, 4.8vw, 3.3rem);
   letter-spacing: 0.42em;
   padding-left: 0.42em; /* optical center alignment for letter-spacing */
   color: var(--text-primary);
   line-height: 1.15;
+  text-shadow: 0 1px 12px rgba(251, 243, 238, 0.85);
 }
 
 .hero-tagline-row {
@@ -329,8 +341,8 @@ a {
   align-items: center;
   justify-content: center;
   gap: 14px;
-  margin-top: 10px;
-  margin-bottom: 18px;
+  margin-top: 8px;
+  margin-bottom: clamp(10px, 2vh, 16px);
 }
 
 .tagline-rule {
@@ -344,14 +356,14 @@ a {
   margin: 0;
   font-size: 0.94rem;
   font-weight: 500;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   letter-spacing: 0.02em;
 }
 
 .hero-subtitle {
-  margin: 0 auto 28px;
+  margin: 0 auto clamp(18px, 3vh, 26px);
   max-width: 540px;
-  font-size: 1.04rem;
+  font-size: clamp(0.96rem, 1.4vw, 1.04rem);
   color: var(--text-secondary);
 }
 
@@ -837,16 +849,29 @@ a {
     grid-template-columns: 1fr;
   }
 
-  .hero {
-    padding-top: 12px;
-  }
-
-  .hero-art-wrap {
-    margin-bottom: -24px;
-  }
-
   .spec-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .hero {
+    min-height: clamp(500px, 76vh, 635px);
+    max-height: calc(100vh - 69px);
+    padding: clamp(210px, 34vh, 290px) 0 28px;
+  }
+
+  .hero-art-svg {
+    height: 100%;
+  }
+
+  .hero-subtitle {
+    font-size: 0.94rem;
+    margin-bottom: 16px;
+  }
+
+  .hero-actions {
+    gap: 10px;
   }
 }
 
