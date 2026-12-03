@@ -609,8 +609,8 @@ def download_windows_agent():
     or falls back to the latest GitHub Release asset.
     """
     candidates = [
-        (os.path.join(DOWNLOADS_DIR, "AIVA-Device-Agent-Setup-1.0.0.exe"), "AIVA-Device-Agent-Setup-1.0.0.exe"),
         (os.path.join(DOWNLOADS_DIR, "AIVA-Setup.exe"), "AIVA-Setup.exe"),
+        (os.path.join(DOWNLOADS_DIR, "AIVA-Device-Agent-Setup-1.0.0.exe"), "AIVA-Device-Agent-Setup-1.0.0.exe"),
         (os.path.join(BASE_DIR, "windows-agent", "dist", "AIVA Device Agent Setup 1.0.0.exe"), "AIVA-Device-Agent-Setup-1.0.0.exe"),
     ]
     for path, download_name in candidates:
