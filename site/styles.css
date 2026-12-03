@@ -269,8 +269,8 @@ a {
 
 .hero-art-wrap {
   position: relative;
-  max-width: 920px;
-  margin: 0 auto -38px;
+  max-width: 780px;
+  margin: 0 auto -30px;
   pointer-events: none;
   user-select: none;
 }
@@ -279,7 +279,7 @@ a {
   display: block;
   width: 100%;
   height: auto;
-  max-height: 290px;
+  max-height: 235px;
 }
 
 .cloud-drift-left {
