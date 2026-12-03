@@ -1,0 +1,169 @@
+<UserControl
+    x:Class="Aiva.Desktop.Views.SettingsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="28,20,28,40" MaxWidth="920" Spacing="18">
+            <StackPanel Spacing="3">
+                <TextBlock Text="Settings" FontFamily="{StaticResource AivaDisplayFont}" FontWeight="Light" FontSize="26" Foreground="{ThemeResource TextPrimaryBrush}" />
+                <TextBlock Text="Account, WhatsApp linking, memory privacy, appearance, startup behavior, and device control permissions." FontSize="13.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+            </StackPanel>
+
+            <!-- 1. WhatsApp Personal Number Linking & Contacts -->
+            <Border Style="{StaticResource AivaCardBorderStyle}">
+                <StackPanel Spacing="12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="WhatsApp Personal Link" FontWeight="SemiBold" FontSize="15.5" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="WaStatusText" Text="Loading WhatsApp status..." FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                            <Button Style="{StaticResource SubtlePillButtonStyle}" Content="Test Message" Click="WaTest_Click" />
+                            <Button x:Name="WaUnlinkButton" Style="{StaticResource SubtlePillButtonStyle}" Content="Unlink" Click="WaUnlink_Click" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="WaPhoneBox" Grid.Column="0" PlaceholderText="Enter your personal phone with country code (e.g. +919876543210)" CornerRadius="10" />
+                        <Button Grid.Column="1" Style="{StaticResource PrimaryPillButtonStyle}" Content="Link Number" Click="WaStartLink_Click" />
+                    </Grid>
+
+                    <Border x:Name="WaCodeBox" Visibility="Collapsed" Background="{ThemeResource CardSubtleBrush}" CornerRadius="12" Padding="14">
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="WaInstructionsText" TextWrapping="Wrap" FontSize="13" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock x:Name="WaLinkCodeText" FontWeight="Bold" FontSize="16" Foreground="{ThemeResource AccentBrownBrush}" VerticalAlignment="Center" IsTextSelectionEnabled="True" />
+                                <Button x:Name="WaOpenChatButton" Style="{StaticResource SubtlePillButtonStyle}" Content="Open in WhatsApp" Click="WaOpenLink_Click" Visibility="Collapsed" />
+                            </StackPanel>
+                            <Grid x:Name="WaOutboundVerifyRow" ColumnSpacing="8" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="WaVerifyCodeInput" PlaceholderText="Enter verification code received on WhatsApp" CornerRadius="10" />
+                                <Button Grid.Column="1" Style="{StaticResource PrimaryPillButtonStyle}" Content="Verify Code" Click="WaVerifyOutbound_Click" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Saved Contacts -->
+                    <Border Height="1" Background="{ThemeResource BorderSubtleBrush}" Margin="0,4" />
+                    <TextBlock Text="Saved WhatsApp Contacts" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ContactNameBox" Grid.Column="0" PlaceholderText="Name (e.g. Dad)" CornerRadius="10" />
+                        <TextBox x:Name="ContactPhoneBox" Grid.Column="1" PlaceholderText="Phone (+91...)" CornerRadius="10" />
+                        <TextBox x:Name="ContactAliasesBox" Grid.Column="2" PlaceholderText="Aliases (comma separated)" CornerRadius="10" />
+                        <Button Grid.Column="3" Style="{StaticResource SubtlePillButtonStyle}" Content="Add" Click="AddContact_Click" />
+                    </Grid>
+                    <StackPanel x:Name="WaContactsList" Spacing="6" />
+                </StackPanel>
+            </Border>
+
+            <!-- 2. Memory & Reminders -->
+            <Border Style="{StaticResource AivaCardBorderStyle}">
+                <StackPanel Spacing="12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Memory &amp; Privacy" FontWeight="SemiBold" FontSize="15.5" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="MemoryCountText" Text="Manage stored memories and learning preferences." FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Margin="0,0,8,0" Style="{StaticResource SubtlePillButtonStyle}" Content="Export JSON" Click="ExportMemory_Click" />
+                        <Button Grid.Column="2" Style="{StaticResource SubtlePillButtonStyle}" Content="Forget All" Click="ForgetAllMemory_Click" />
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" Spacing="24">
+                        <ToggleSwitch x:Name="MemEnabledSwitch" Header="Memory enabled" IsOn="True" Toggled="MemorySetting_Toggled" />
+                        <ToggleSwitch x:Name="MemPausedSwitch" Header="Pause learning" IsOn="False" Toggled="MemorySetting_Toggled" />
+                        <ToggleSwitch x:Name="MemProactiveSwitch" Header="Proactive suggestions" IsOn="True" Toggled="MemorySetting_Toggled" />
+                    </StackPanel>
+
+                    <TextBlock x:Name="MemoryActionFeedback" FontSize="12.5" Foreground="{ThemeResource TextSecondaryBrush}" Visibility="Collapsed" />
+                    <StackPanel x:Name="RecentMemoriesPanel" Spacing="6" />
+                </StackPanel>
+            </Border>
+
+            <!-- 3. Appearance & Windows Background Agent -->
+            <Border Style="{StaticResource AivaCardBorderStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Appearance, Startup &amp; Voice" FontWeight="SemiBold" FontSize="15.5" Foreground="{ThemeResource TextPrimaryBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Text="Theme:" VerticalAlignment="Center" FontSize="13.5" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <ComboBox x:Name="ThemeCombo" SelectionChanged="ThemeCombo_SelectionChanged" Width="180">
+                            <ComboBoxItem Content="Follow Windows System" Tag="System" />
+                            <ComboBoxItem Content="Light (Cream Minimal)" Tag="Light" />
+                            <ComboBoxItem Content="Dark (Night Minimal)" Tag="Dark" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="24">
+                        <ToggleSwitch x:Name="StartupSwitch" Header="Start with Windows" Toggled="StartupSwitch_Toggled" />
+                        <ToggleSwitch x:Name="BackgroundSwitch" Header="Keep running in tray when closed" Toggled="BackgroundSwitch_Toggled" />
+                        <ToggleSwitch x:Name="WakeWordSwitch" Header="Wake word ('Hey AIVA')" Toggled="WakeWordSwitch_Toggled" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 4. Device Capability Permissions -->
+            <Border Style="{StaticResource AivaCardBorderStyle}">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Windows Device Control Permissions" FontWeight="SemiBold" FontSize="15.5" Foreground="{ThemeResource TextPrimaryBrush}" />
+                    <TextBlock Text="Control which local actions remote voice or phone commands may execute." FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" />
+                    <Grid ColumnSpacing="20" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <ToggleSwitch x:Name="PermOpenApps" Grid.Row="0" Grid.Column="0" Header="Open Apps &amp; URLs" Toggled="Permission_Toggled" />
+                        <ToggleSwitch x:Name="PermMedia" Grid.Row="0" Grid.Column="1" Header="Media, Volume &amp; Brightness" Toggled="Permission_Toggled" />
+                        <ToggleSwitch x:Name="PermKeyboard" Grid.Row="1" Grid.Column="0" Header="Keyboard &amp; Clipboard (Elevated)" Toggled="Permission_Toggled" />
+                        <ToggleSwitch x:Name="PermFiles" Grid.Row="1" Grid.Column="1" Header="Safe Files &amp; Folders (Downloads/Docs)" Toggled="Permission_Toggled" />
+                        <ToggleSwitch x:Name="PermScreenshot" Grid.Row="2" Grid.Column="0" Header="Screen Capture" Toggled="Permission_Toggled" />
+                        <ToggleSwitch x:Name="PermLock" Grid.Row="2" Grid.Column="1" Header="Lock Screen" Toggled="Permission_Toggled" />
+                        <ToggleSwitch x:Name="PermInfo" Grid.Row="3" Grid.Column="0" Header="Hardware &amp; Battery Info" Toggled="Permission_Toggled" />
+                        <ToggleSwitch x:Name="PermPower" Grid.Row="3" Grid.Column="1" Header="Sleep / Restart / Shutdown (Prompts first)" Toggled="Permission_Toggled" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- 5. Account & Cloud Server -->
+            <Border Style="{StaticResource AivaCardBorderStyle}">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="Account Session" FontWeight="SemiBold" FontSize="15.5" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <TextBlock x:Name="AccountSummaryText" Text="Not signed in" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Style="{StaticResource SubtlePillButtonStyle}" Content="Sign Out" Click="SignOut_Click" />
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

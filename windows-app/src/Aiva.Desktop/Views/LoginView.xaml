@@ -1,0 +1,163 @@
+<UserControl
+    x:Class="Aiva.Desktop.Views.LoginView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Grid Padding="32" MinHeight="480">
+            <Border
+                Style="{StaticResource AivaCardBorderStyle}"
+                MaxWidth="460"
+                VerticalAlignment="Center"
+                HorizontalAlignment="Center"
+                Padding="34,30">
+                <StackPanel Spacing="16">
+                    <!-- Header -->
+                    <StackPanel Spacing="6" HorizontalAlignment="Center">
+                        <Image Source="ms-appx:///Assets/Images/aiva-mark.svg" Width="38" Height="38" HorizontalAlignment="Center" />
+                        <TextBlock
+                            Text="AIVA"
+                            FontFamily="{StaticResource AivaDisplayFont}"
+                            FontWeight="Light"
+                            FontSize="28"
+                            CharacterSpacing="360"
+                            Foreground="{ThemeResource TextPrimaryBrush}"
+                            HorizontalAlignment="Center"
+                            Margin="8,0,0,0" />
+                        <TextBlock
+                            Text="Sign in with a 6-digit email verification code"
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontSize="13.5"
+                            Foreground="{ThemeResource TextSecondaryBrush}"
+                            TextAlignment="Center" />
+                    </StackPanel>
+
+                    <!-- Error / Status Banners -->
+                    <Border
+                        x:Name="ErrorBanner"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource PlaceholderBgBrush}"
+                        BorderBrush="{ThemeResource StatusErrorBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="12,10">
+                        <TextBlock x:Name="ErrorText" FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource StatusErrorBrush}" />
+                    </Border>
+
+                    <Border
+                        x:Name="StatusBanner"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource CardSubtleBrush}"
+                        BorderBrush="{ThemeResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="12,10">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <ProgressRing x:Name="BusySpinner" IsActive="False" Width="18" Height="18" Visibility="Collapsed" />
+                            <TextBlock x:Name="StatusText" FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- STAGE 1: Email / Register -->
+                    <StackPanel x:Name="EmailStagePanel" Spacing="12">
+                        <Grid Background="{ThemeResource CardSubtleBrush}" CornerRadius="999" Padding="4" ColumnSpacing="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="TabSignIn" Grid.Column="0" Content="Sign In" HorizontalAlignment="Stretch" CornerRadius="999" MinHeight="38" BorderThickness="0" Click="TabSignIn_Click" />
+                            <Button x:Name="TabRegister" Grid.Column="1" Content="Create Account" HorizontalAlignment="Stretch" CornerRadius="999" MinHeight="38" BorderThickness="0" Click="TabRegister_Click" />
+                        </Grid>
+
+                        <StackPanel x:Name="NameFieldPanel" Spacing="6" Visibility="Collapsed">
+                            <TextBlock Text="Your Name" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBox x:Name="NameBox" PlaceholderText="Enter your name" CornerRadius="10" Padding="12,9" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="Email Address" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBox x:Name="EmailBox" PlaceholderText="you@example.com" InputScope="EmailSmtpAddress" CornerRadius="10" Padding="12,9" KeyDown="EmailBox_KeyDown" />
+                        </StackPanel>
+
+                        <Expander Header="Server Connection" IsExpanded="False" HorizontalAlignment="Stretch">
+                            <StackPanel Spacing="6" Margin="0,6,0,0">
+                                <TextBlock Text="Cloud Server URL (HTTPS)" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                <TextBox x:Name="ServerUrlBox" PlaceholderText="https://aivaserve.duckdns.org" CornerRadius="10" />
+                            </StackPanel>
+                        </Expander>
+
+                        <Button
+                            x:Name="SendOtpButton"
+                            Style="{StaticResource PrimaryPillButtonStyle}"
+                            Content="Send Verification Code"
+                            HorizontalAlignment="Stretch"
+                            Click="SendOtpButton_Click" />
+                    </StackPanel>
+
+                    <!-- STAGE 2: 6-Digit OTP Entry -->
+                    <StackPanel x:Name="OtpStagePanel" Spacing="12" Visibility="Collapsed">
+                        <TextBlock x:Name="OtpTargetLabel" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="6-Digit Verification Code" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBox
+                                x:Name="OtpBox"
+                                MaxLength="6"
+                                PlaceholderText="000000"
+                                InputScope="Number"
+                                FontSize="20"
+                                CharacterSpacing="260"
+                                TextAlignment="Center"
+                                CornerRadius="10"
+                                Padding="12,10"
+                                KeyDown="OtpBox_KeyDown" />
+                        </StackPanel>
+
+                        <Button
+                            x:Name="VerifyOtpButton"
+                            Style="{StaticResource PrimaryPillButtonStyle}"
+                            Content="Verify &amp; Sign In"
+                            HorizontalAlignment="Stretch"
+                            Click="VerifyOtpButton_Click" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="BackEmailButton" Content="Change email" Background="Transparent" BorderThickness="0" Padding="6" Foreground="{ThemeResource TextSecondaryBrush}" Click="BackEmailButton_Click" />
+                            <Button x:Name="ResendOtpButton" Grid.Column="1" Content="Resend code" Background="Transparent" BorderThickness="0" Padding="6" Foreground="{ThemeResource AccentBrownBrush}" Click="ResendOtpButton_Click" />
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- STAGE 3: WhatsApp Gate Pending -->
+                    <StackPanel x:Name="GateStagePanel" Spacing="12" Visibility="Collapsed">
+                        <TextBlock Text="One quick verification step" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <TextBlock x:Name="GateDetailText" FontSize="13.5" TextWrapping="Wrap" Foreground="{ThemeResource TextSecondaryBrush}" />
+                        <Button
+                            Style="{StaticResource PrimaryPillButtonStyle}"
+                            Content="Open WhatsApp Setup"
+                            HorizontalAlignment="Stretch"
+                            Click="OpenWhatsAppButton_Click" />
+                        <Button
+                            Style="{StaticResource SubtlePillButtonStyle}"
+                            Content="Check Verification Status"
+                            HorizontalAlignment="Stretch"
+                            Click="CheckGateButton_Click" />
+                    </StackPanel>
+
+                    <!-- STAGE 4: Already Signed In -->
+                    <StackPanel x:Name="SignedInStagePanel" Spacing="12" Visibility="Collapsed">
+                        <TextBlock x:Name="SignedInSummaryText" FontSize="14" TextWrapping="Wrap" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                        <Button
+                            x:Name="SignOutButton"
+                            Style="{StaticResource SubtlePillButtonStyle}"
+                            Content="Sign Out &amp; Unlink This Session"
+                            HorizontalAlignment="Stretch"
+                            Click="SignOutButton_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </ScrollViewer>
+</UserControl>
