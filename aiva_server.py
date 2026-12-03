@@ -11,13 +11,14 @@ if sys.platform == "win32":
         pass
 
 import base64
+import hashlib
 import os
 import json
 import queue
 import time
 from functools import wraps
 from typing import Any, Dict, Optional, Tuple
-from flask import Flask, request, jsonify, send_from_directory, make_response, send_file, redirect, Response, stream_with_context
+from flask import Flask, request, jsonify, send_from_directory, make_response, send_file, redirect, Response, stream_with_context, abort
 from flask_cors import CORS
 from flask_sock import Sock
 
@@ -32,7 +33,11 @@ from services.device_manager import DeviceManager
 from services.device_channel import DeviceChannel
 from services.whatsapp_config import get_wa_config, is_admin_user, mask_phone
 
-UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+UI_DIR = os.path.join(BASE_DIR, "ui")
+SITE_DIR = os.path.join(BASE_DIR, "site")
+DOWNLOADS_DIR = os.path.join(BASE_DIR, "storage", "downloads")
+
 app = Flask(__name__, static_folder=UI_DIR)
 CORS(app, supports_credentials=True)
 sock = Sock(app)
@@ -55,6 +60,13 @@ _GATE_CACHE_TTL_SEC = 1.5
 
 _GATE_EXEMPT_EXACT = frozenset({
     "/",
+    "/index.html",
+    "/styles.css",
+    "/app.js",
+    "/favicon.svg",
+    "/latest.json",
+    "/releases.json",
+    "/api/releases/latest",
     "/health",
     "/api/status",
     "/alexa",
@@ -371,18 +383,219 @@ def run_async(coro, timeout: float = 25.0):
 
 
 # =====================================================================
-# STATIC WEB UI SERVING
+# PUBLIC DOWNLOAD WEBSITE & RELEASE MANIFEST
 # =====================================================================
+_PUBLIC_SITE_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "font-src 'self'; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self'"
+)
+_release_hash_cache: Dict[str, Tuple[float, int, str]] = {}
+_release_hash_lock = threading.RLock()
+
+
+def _format_file_size(num_bytes: int) -> str:
+    """Format byte count into a clean human-readable MB/GB label."""
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    if num_bytes < 1024 * 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024):.1f} MB"
+    return f"{num_bytes / (1024 * 1024 * 1024):.2f} GB"
+
+
+def _compute_cached_file_stats(file_path: str) -> Tuple[int, str]:
+    """Compute (size_bytes, sha256) with mtime+size caching."""
+    stat = os.stat(file_path)
+    mtime = stat.st_mtime
+    size_bytes = stat.st_size
+    with _release_hash_lock:
+        cached = _release_hash_cache.get(file_path)
+        if cached and cached[0] == mtime and cached[1] == size_bytes:
+            return size_bytes, cached[2]
+
+    digest = hashlib.sha256()
+    with open(file_path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    sha256 = digest.hexdigest()
+    with _release_hash_lock:
+        _release_hash_cache[file_path] = (mtime, size_bytes, sha256)
+    return size_bytes, sha256
+
+
+def _get_release_manifest() -> Dict[str, Any]:
+    """Load storage/downloads/latest.json or dynamically compute metadata from binaries."""
+    manifest_path = os.path.join(DOWNLOADS_DIR, "latest.json")
+    if os.path.isfile(manifest_path):
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and isinstance(data.get("platforms"), dict):
+                return data
+        except Exception:
+            pass
+
+    win_candidates = [
+        ("AIVA-Setup.exe", os.path.join(DOWNLOADS_DIR, "AIVA-Setup.exe")),
+        ("AIVA-Device-Agent-Setup-1.0.0.exe", os.path.join(DOWNLOADS_DIR, "AIVA-Device-Agent-Setup-1.0.0.exe")),
+    ]
+    win_entry: Dict[str, Any] = {
+        "platform": "windows",
+        "name": "AIVA for Windows",
+        "version": None,
+        "filename": None,
+        "url": None,
+        "size_bytes": None,
+        "size_human": None,
+        "sha256": None,
+        "release_date": None,
+        "requirements": "Windows 10 and 11",
+        "notes": "Voice control, persistent memory, remote laptop access, and WhatsApp bridge.",
+    }
+    for fname, fpath in win_candidates:
+        if os.path.isfile(fpath):
+            size_bytes, sha256 = _compute_cached_file_stats(fpath)
+            win_entry.update({
+                "version": "1.0.0",
+                "filename": fname,
+                "url": f"/downloads/{fname}",
+                "size_bytes": size_bytes,
+                "size_human": _format_file_size(size_bytes),
+                "sha256": sha256,
+                "release_date": time.strftime("%Y-%m-%d", time.gmtime(os.path.getmtime(fpath))),
+            })
+            break
+
+    apk_candidates = [
+        ("AIVA-Android.apk", os.path.join(DOWNLOADS_DIR, "AIVA-Android.apk")),
+        ("AIVA.apk", os.path.join(DOWNLOADS_DIR, "AIVA.apk")),
+    ]
+    android_entry: Dict[str, Any] = {
+        "platform": "android",
+        "name": "AIVA for Android",
+        "version": None,
+        "filename": None,
+        "url": None,
+        "size_bytes": None,
+        "size_human": None,
+        "sha256": None,
+        "release_date": None,
+        "requirements": "Android 8.0 and up",
+        "notes": "The Android app is on its way.",
+    }
+    for fname, fpath in apk_candidates:
+        if os.path.isfile(fpath):
+            size_bytes, sha256 = _compute_cached_file_stats(fpath)
+            android_entry.update({
+                "version": "1.0.0",
+                "filename": fname,
+                "url": f"/downloads/{fname}",
+                "size_bytes": size_bytes,
+                "size_human": _format_file_size(size_bytes),
+                "sha256": sha256,
+                "release_date": time.strftime("%Y-%m-%d", time.gmtime(os.path.getmtime(fpath))),
+                "notes": "Talk to AIVA and control your laptop from your Android phone.",
+            })
+            break
+
+    return {
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "platforms": {
+            "windows": win_entry,
+            "android": android_entry,
+        },
+    }
+
+
+@app.after_request
+def _apply_security_and_cache_headers(response):
+    """Apply hardened security headers and static cache headers."""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+
+    path = request.path or "/"
+    if request.endpoint in ("index", "static_files"):
+        response.headers.setdefault("Content-Security-Policy", _PUBLIC_SITE_CSP)
+
+    if path.startswith("/fonts/"):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif path in ("/", "/index.html", "/api/releases/latest", "/latest.json", "/releases.json"):
+        response.headers["Cache-Control"] = "no-cache"
+    elif path in ("/styles.css", "/app.js", "/favicon.svg"):
+        response.headers["Cache-Control"] = "public, max-age=3600"
+    elif path.startswith("/downloads/") or path in ("/download/windows-agent", "/download/agent"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.route("/", methods=["GET"])
 def index():
-    """Serve the AIVA HUD Web UI."""
-    return send_from_directory(UI_DIR, "index.html")
+    """Serve the public AIVA Download Website."""
+    return send_from_directory(SITE_DIR, "index.html")
+
+
+@app.route("/api/releases/latest", methods=["GET"])
+@app.route("/latest.json", methods=["GET"])
+@app.route("/releases.json", methods=["GET"])
+def latest_releases_manifest():
+    """Return dynamic release metadata (version, size, SHA-256, URLs) for Windows and Android."""
+    manifest = _get_release_manifest()
+    platform = (request.args.get("platform") or "").strip().lower()
+    if platform in ("windows", "android"):
+        entry = (manifest.get("platforms") or {}).get(platform)
+        if not entry:
+            return jsonify({"error": f"Unknown platform: {platform}"}), 404
+        return jsonify(entry)
+    return jsonify(manifest)
+
+
+@app.route("/downloads/<path:filename>", methods=["GET"])
+def download_release_artifact(filename):
+    """Serve versioned release binaries safely from storage/downloads."""
+    safe_name = os.path.basename(filename or "")
+    if not safe_name or safe_name != filename:
+        abort(404)
+    allowed_exts = (".exe", ".apk", ".sha256")
+    lower_name = safe_name.lower()
+    if not lower_name.endswith(allowed_exts):
+        abort(404)
+    file_path = os.path.join(DOWNLOADS_DIR, safe_name)
+    if not os.path.isfile(file_path):
+        abort(404)
+
+    mimetype = "application/octet-stream"
+    if lower_name.endswith(".exe"):
+        mimetype = "application/vnd.microsoft.portable-executable"
+    elif lower_name.endswith(".apk"):
+        mimetype = "application/vnd.android.package-archive"
+    elif lower_name.endswith(".sha256"):
+        mimetype = "text/plain; charset=utf-8"
+
+    return send_file(
+        file_path,
+        as_attachment=True,
+        download_name=safe_name,
+        mimetype=mimetype,
+    )
 
 
 @app.route("/<path:filename>", methods=["GET"])
 def static_files(filename):
-    """Serve CSS, JS, and asset files."""
-    return send_from_directory(UI_DIR, filename)
+    """Serve static assets (CSS, JS, SVG, self-hosted fonts) for the public download website."""
+    if not filename or filename.startswith("api/") or filename.startswith("ws/"):
+        abort(404)
+    return send_from_directory(SITE_DIR, filename)
 
 
 # =====================================================================
@@ -395,17 +608,17 @@ def download_windows_agent():
     Serves the Windows Device Agent installer (.exe) directly from the server,
     or falls back to the latest GitHub Release asset.
     """
-    base_dir = os.path.dirname(os.path.abspath(__file__))
     candidates = [
-        os.path.join(base_dir, "storage", "downloads", "AIVA-Device-Agent-Setup-1.0.0.exe"),
-        os.path.join(base_dir, "windows-agent", "dist", "AIVA Device Agent Setup 1.0.0.exe")
+        (os.path.join(DOWNLOADS_DIR, "AIVA-Device-Agent-Setup-1.0.0.exe"), "AIVA-Device-Agent-Setup-1.0.0.exe"),
+        (os.path.join(DOWNLOADS_DIR, "AIVA-Setup.exe"), "AIVA-Setup.exe"),
+        (os.path.join(BASE_DIR, "windows-agent", "dist", "AIVA Device Agent Setup 1.0.0.exe"), "AIVA-Device-Agent-Setup-1.0.0.exe"),
     ]
-    for path in candidates:
+    for path, download_name in candidates:
         if os.path.exists(path):
             return send_file(
                 path,
                 as_attachment=True,
-                download_name="AIVA-Device-Agent-Setup-1.0.0.exe",
+                download_name=download_name,
                 mimetype="application/vnd.microsoft.portable-executable"
             )
 
