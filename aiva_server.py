@@ -1429,7 +1429,18 @@ def approve_device_endpoint(user, device_id):
     caller_dev_id = user.get("_auth_device_id") or ""
     if caller_dev_id and caller_dev_id == device_id:
         return jsonify({"status": "error", "message": "A pending device cannot approve itself."}), 403
-    ok, msg = device_manager.approve_device(user["id"], device_id, approved_by_device_id=caller_dev_id)
+    # Require either an already-approved bound device OR a fresh email-OTP session
+    if caller_dev_id:
+        caller_dev = device_manager.get_device(caller_dev_id, user_id=user["id"])
+        if not caller_dev or not caller_dev.get("approved", True):
+            return jsonify({"status": "error", "message": "Only an approved device can approve another device."}), 403
+    else:
+        otp_at = user.get("_otp_at")
+        otp_window = float(os.getenv("AIVA_OTP_APPROVAL_WINDOW_S", "900"))
+        if not (otp_at and (time.time() - float(otp_at)) <= otp_window):
+            return jsonify({"status": "error", "message": "Approve from an existing logged-in device or via email OTP."}), 403
+
+    ok, msg = device_manager.approve_device(user["id"], device_id, approved_by_device_id=caller_dev_id or "email_otp")
     if not ok:
         return jsonify({"status": "error", "message": msg}), 404
     _deliver_to_hud(user["id"], {"type": "device_approved", "device_id": device_id})
@@ -1450,6 +1461,9 @@ def deny_device_endpoint(user, device_id):
 @app.route("/api/devices/<device_id>/request-approval-otp", methods=["POST"])
 @require_auth
 def request_device_approval_otp(user, device_id):
+    recent_cnt = db.count_recent_otps_by_email(user["email"], window_seconds=600.0)
+    if recent_cnt >= 5:
+        return jsonify({"status": "error", "message": "Too many OTP requests. Please wait 10 minutes."}), 429
     ok, msg, _ = auth_service.send_device_approval_otp(user["id"], user["email"], device_id)
     if not ok:
         return jsonify({"status": "error", "message": msg}), 404

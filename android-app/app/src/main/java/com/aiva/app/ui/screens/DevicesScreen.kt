@@ -16,13 +16,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Launch
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Launch
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NightsStay
@@ -30,7 +31,6 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -322,14 +322,14 @@ fun DevicesScreen(
                                 AssistChip(
                                     onClick = { volumeTarget = dev },
                                     label = { Text("Volume") },
-                                    leadingIcon = { Icon(Icons.Default.VolumeUp, null) }
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, null) }
                                 )
                             }
                             if (canOpen) {
                                 AssistChip(
                                     onClick = { openAppTarget = dev; appNameDraft = "" },
                                     label = { Text("Open App") },
-                                    leadingIcon = { Icon(Icons.Default.Launch, null) }
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Launch, null) }
                                 )
                             }
                             if (canSleep) {

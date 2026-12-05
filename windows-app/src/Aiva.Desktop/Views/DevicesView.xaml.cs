@@ -214,50 +214,96 @@ public sealed partial class DevicesView : UserControl
             Width = 7,
             Height = 7,
             VerticalAlignment = VerticalAlignment.Center,
-            Fill = ThemeResourceHelper.GetBrush(this, isOnline ? "StatusOnlineBrush" : "StatusOfflineBrush")
+            Fill = ThemeResourceHelper.GetBrush(this, !dev.Approved ? "WarningAmberBrush" : (isOnline ? "StatusOnlineBrush" : "StatusOfflineBrush"))
         });
+        var statusText = !dev.Approved ? "Pending Approval" : (isOnline ? "Online" : "Offline");
+        if (dev.State?.Locked == true) statusText += " · Locked";
+        if (dev.State?.Battery != null && dev.State.Battery.TryGetValue("percent", out var pctObj))
+        {
+            statusText += $" · {pctObj}%";
+        }
         statusRow.Children.Add(new TextBlock
         {
-            Text = isOnline ? "Online" : "Offline",
+            Text = statusText,
             FontSize = 12.5,
             FontWeight = Microsoft.UI.Text.FontWeights.Medium,
             Foreground = ThemeResourceHelper.GetBrush(this, isOnline ? "TextPrimaryBrush" : "TextSecondaryBrush")
         });
         root.Children.Add(statusRow);
 
-        // 4 Quick Action Tiles
-        var tiles = new Grid { ColumnSpacing = 8 };
-        for (int c = 0; c < 4; c++)
+        if (!dev.Approved && _api != null)
         {
-            tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var approveBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var appBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["PrimaryPillButtonStyle"],
+                Content = "Approve Device"
+            };
+            appBtn.Click += async (_, _) =>
+            {
+                await _api.ApproveDeviceAsync(dev.Id);
+                await RefreshAsync();
+            };
+            var denyBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["GhostPillButtonStyle"],
+                Content = "Deny"
+            };
+            denyBtn.Click += async (_, _) =>
+            {
+                await _api.DenyDeviceAsync(dev.Id);
+                await RefreshAsync();
+            };
+            approveBar.Children.Add(appBtn);
+            approveBar.Children.Add(denyBtn);
+            root.Children.Add(approveBar);
         }
+        else if (isPhone && dev.Capabilities.Count == 0)
+        {
+            root.Children.Add(new TextBlock
+            {
+                Text = "Mobile controller device (no remote control tools advertised yet).",
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = ThemeResourceHelper.GetBrush(this, "TextSecondaryBrush")
+            });
+        }
+        else
+        {
+            // 4 Quick Action Tiles
+            var tiles = new Grid { ColumnSpacing = 8 };
+            for (int c = 0; c < 4; c++)
+            {
+                tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            }
 
-        var tile1 = BuildActionTile("\uE72E", "Lock", isOnline, async () => await RunDeviceActionAsync(dev, isThis, "lock_screen", $"Lock {dev.Name}"));
-        var tile2 = BuildActionTile("\uE708", isPhone ? "Ring" : "Sleep", isOnline, async () => await RunDeviceActionAsync(dev, isThis, isPhone ? "ring" : "sleep", $"Put {dev.Name} to sleep"));
-        var tile3 = BuildActionTile("\uE722", isPhone ? "Capture" : "Screenshot", isOnline, async () => await RunDeviceActionAsync(dev, isThis, "screenshot", $"Take a screenshot on {dev.Name}"));
+            var tile1 = BuildActionTile("\uE72E", "Lock", isOnline, async () => await RunDeviceActionAsync(dev, isThis, "lock_screen", $"Lock {dev.Name}"));
+            var tile2 = BuildActionTile("\uE708", "Sleep", isOnline, async () => await RunDeviceActionAsync(dev, isThis, "sleep", $"Put {dev.Name} to sleep"));
+            var tile3 = BuildActionTile("\uE722", "Screenshot", isOnline, async () => await RunDeviceActionAsync(dev, isThis, "screenshot", $"Take a screenshot on {dev.Name}"));
 
-        var powerTile = BuildActionTile("\uE7E8", "Power", isOnline, null);
-        var powerMenu = new MenuFlyout();
-        var sleepOpt = new MenuFlyoutItem { Text = "Sleep" };
-        sleepOpt.Click += async (_, _) => await RunDeviceActionAsync(dev, isThis, "sleep", $"Put {dev.Name} to sleep");
-        var restartOpt = new MenuFlyoutItem { Text = "Restart" };
-        restartOpt.Click += async (_, _) => await RunDeviceActionAsync(dev, isThis, "restart", $"Restart {dev.Name}");
-        var shutdownOpt = new MenuFlyoutItem { Text = "Shut down" };
-        shutdownOpt.Click += async (_, _) => await RunDeviceActionAsync(dev, isThis, "shutdown", $"Shut down {dev.Name}");
-        powerMenu.Items.Add(sleepOpt);
-        powerMenu.Items.Add(restartOpt);
-        powerMenu.Items.Add(shutdownOpt);
-        powerTile.Flyout = powerMenu;
+            var powerTile = BuildActionTile("\uE7E8", "Power", isOnline, null);
+            var powerMenu = new MenuFlyout();
+            var sleepOpt = new MenuFlyoutItem { Text = "Sleep" };
+            sleepOpt.Click += async (_, _) => await RunDeviceActionAsync(dev, isThis, "sleep", $"Put {dev.Name} to sleep");
+            var restartOpt = new MenuFlyoutItem { Text = "Restart" };
+            restartOpt.Click += async (_, _) => await RunDeviceActionAsync(dev, isThis, "restart", $"Restart {dev.Name}");
+            var shutdownOpt = new MenuFlyoutItem { Text = "Shut down" };
+            shutdownOpt.Click += async (_, _) => await RunDeviceActionAsync(dev, isThis, "shutdown", $"Shut down {dev.Name}");
+            powerMenu.Items.Add(sleepOpt);
+            powerMenu.Items.Add(restartOpt);
+            powerMenu.Items.Add(shutdownOpt);
+            powerTile.Flyout = powerMenu;
 
-        Grid.SetColumn(tile1, 0);
-        Grid.SetColumn(tile2, 1);
-        Grid.SetColumn(tile3, 2);
-        Grid.SetColumn(powerTile, 3);
-        tiles.Children.Add(tile1);
-        tiles.Children.Add(tile2);
-        tiles.Children.Add(tile3);
-        tiles.Children.Add(powerTile);
-        root.Children.Add(tiles);
+            Grid.SetColumn(tile1, 0);
+            Grid.SetColumn(tile2, 1);
+            Grid.SetColumn(tile3, 2);
+            Grid.SetColumn(powerTile, 3);
+            tiles.Children.Add(tile1);
+            tiles.Children.Add(tile2);
+            tiles.Children.Add(tile3);
+            tiles.Children.Add(powerTile);
+            root.Children.Add(tiles);
+        }
 
         card.Child = root;
         return card;
