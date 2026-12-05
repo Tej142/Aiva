@@ -77,16 +77,19 @@ class DeviceWebSocketManager @Inject constructor(
     private val _pushEvents = MutableSharedFlow<DeviceWsPushEvent>(extraBufferCapacity = 32)
     val pushEvents: SharedFlow<DeviceWsPushEvent> = _pushEvents.asSharedFlow()
 
+    private val socketLock = Any()
     private var activeSocket: WebSocket? = null
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
     private var backoffMs = INITIAL_BACKOFF_MS
+    @Volatile
     private var shouldBeConnected = false
     private var networkCallbackRegistered = false
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            if (shouldBeConnected && _state.value != WsConnectionState.CONNECTED) {
+            val st = _state.value
+            if (shouldBeConnected && st != WsConnectionState.CONNECTED && st != WsConnectionState.CONNECTING) {
                 backoffMs = INITIAL_BACKOFF_MS
                 reconnectNow()
             }
@@ -99,40 +102,55 @@ class DeviceWebSocketManager @Inject constructor(
             _state.value = WsConnectionState.DISCONNECTED
             return
         }
-        shouldBeConnected = true
-        registerNetworkCallback()
-        if (activeSocket == null && _state.value != WsConnectionState.CONNECTING) {
-            connectInternal()
+        synchronized(socketLock) {
+            shouldBeConnected = true
+            registerNetworkCallback()
+            val st = _state.value
+            if (activeSocket == null && st != WsConnectionState.CONNECTING && st != WsConnectionState.CONNECTED) {
+                connectInternalLocked()
+            }
         }
     }
 
     fun stop() {
-        shouldBeConnected = false
-        reconnectJob?.cancel()
-        heartbeatJob?.cancel()
-        activeSocket?.close(1000, "App stopped")
-        activeSocket = null
-        unregisterNetworkCallback()
-        if (_state.value !in listOf(WsConnectionState.REVOKED, WsConnectionState.VERIFICATION_REQUIRED, WsConnectionState.APPROVAL_REQUIRED)) {
-            _state.value = WsConnectionState.DISCONNECTED
+        synchronized(socketLock) {
+            shouldBeConnected = false
+            reconnectJob?.cancel()
+            reconnectJob = null
+            heartbeatJob?.cancel()
+            heartbeatJob = null
+            val ws = activeSocket
+            activeSocket = null
+            ws?.close(1000, "App stopped")
+            unregisterNetworkCallback()
+            if (_state.value !in listOf(WsConnectionState.REVOKED, WsConnectionState.VERIFICATION_REQUIRED, WsConnectionState.APPROVAL_REQUIRED)) {
+                _state.value = WsConnectionState.DISCONNECTED
+            }
         }
     }
 
     fun reconnectNow() {
-        if (!shouldBeConnected) return
-        reconnectJob?.cancel()
-        heartbeatJob?.cancel()
-        activeSocket?.cancel()
-        activeSocket = null
-        connectInternal()
+        synchronized(socketLock) {
+            if (!shouldBeConnected) return
+            reconnectJob?.cancel()
+            reconnectJob = null
+            heartbeatJob?.cancel()
+            heartbeatJob = null
+            val prev = activeSocket
+            activeSocket = null
+            prev?.close(1000, "Reconnecting")
+            connectInternalLocked()
+        }
     }
 
-    private fun connectInternal() {
+    private fun connectInternalLocked() {
         val snap = tokenStore.load()
         if (snap.deviceToken.isBlank()) {
             _state.value = WsConnectionState.DISCONNECTED
             return
         }
+        reconnectJob?.cancel()
+        reconnectJob = null
         val wsUrl = SecureTokenStore.toWebSocketUrl(
             snap.serverUrl,
             "/ws/device?token=${java.net.URLEncoder.encode(snap.deviceToken, "UTF-8")}"
@@ -140,38 +158,58 @@ class DeviceWebSocketManager @Inject constructor(
         _state.value = if (backoffMs > INITIAL_BACKOFF_MS) WsConnectionState.RECONNECTING else WsConnectionState.CONNECTING
 
         val req = Request.Builder().url(wsUrl).build()
-        activeSocket = wsClient.newWebSocket(req, object : WebSocketListener() {
+        var createdSocket: WebSocket? = null
+        createdSocket = wsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                backoffMs = INITIAL_BACKOFF_MS
-                _state.value = WsConnectionState.CONNECTED
+                synchronized(socketLock) {
+                    if (activeSocket !== webSocket) {
+                        webSocket.close(1000, "Superseded")
+                        return
+                    }
+                    reconnectJob?.cancel()
+                    reconnectJob = null
+                    backoffMs = INITIAL_BACKOFF_MS
+                    _state.value = WsConnectionState.CONNECTED
+                }
                 sendCapabilities(webSocket)
                 startHeartbeat(webSocket)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (activeSocket !== webSocket) return
                 handleIncomingMessage(webSocket, text)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                heartbeatJob?.cancel()
-                webSocket.close(code, reason)
-                handleTerminalClose(code, reason)
+                synchronized(socketLock) {
+                    if (activeSocket !== webSocket) return
+                    heartbeatJob?.cancel()
+                    webSocket.close(code, reason)
+                    handleTerminalClose(code, reason)
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                heartbeatJob?.cancel()
-                if (activeSocket === webSocket) activeSocket = null
-                if (!handleTerminalClose(code, reason)) {
-                    scheduleReconnect()
+                synchronized(socketLock) {
+                    if (activeSocket !== webSocket) return
+                    heartbeatJob?.cancel()
+                    activeSocket = null
+                    if (!handleTerminalClose(code, reason)) {
+                        scheduleReconnectLocked()
+                    }
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                heartbeatJob?.cancel()
-                if (activeSocket === webSocket) activeSocket = null
-                scheduleReconnect()
+                synchronized(socketLock) {
+                    if (activeSocket !== webSocket) return
+                    heartbeatJob?.cancel()
+                    activeSocket = null
+                    scheduleReconnectLocked()
+                }
             }
         })
+        activeSocket = createdSocket
     }
 
     private fun sendCapabilities(ws: WebSocket) {
@@ -287,18 +325,22 @@ class DeviceWebSocketManager @Inject constructor(
         return false
     }
 
-    private fun scheduleReconnect() {
+    private fun scheduleReconnectLocked() {
         if (!shouldBeConnected) {
             _state.value = WsConnectionState.DISCONNECTED
             return
         }
-        reconnectJob?.cancel()
+        if (reconnectJob?.isActive == true) return
         _state.value = WsConnectionState.RECONNECTING
         val delayMs = backoffMs
         backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
         reconnectJob = scope.launch {
             delay(delayMs)
-            if (shouldBeConnected) connectInternal()
+            synchronized(socketLock) {
+                if (shouldBeConnected && activeSocket == null) {
+                    connectInternalLocked()
+                }
+            }
         }
     }
 
