@@ -1,0 +1,4 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class com.aiva.app.data.model.** { *; }
+-dontwarn okhttp3.**
+-dontwarn retrofit2.**

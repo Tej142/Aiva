@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.AIVA" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#FBF3EE</item>
+        <item name="android:navigationBarColor">#FBF3EE</item>
+        <item name="android:windowBackground">#FBF3EE</item>
+    </style>
+</resources>
