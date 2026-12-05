@@ -287,6 +287,8 @@ a {
 .btn-win,.btn-win.btn-primary{background:var(--brown);color:#fff;box-shadow:0 8px 20px rgba(110,79,69,.28)}
 .btn-win:hover,.btn-win.btn-primary:hover{background:#5A3F37}
 .btn-and,.btn-and.btn-placeholder{background:#F3E6DF;color:var(--ink-2);border:1.5px dashed #BFA79E;cursor:not-allowed}
+.btn-and.btn-primary{background:#FFF9F5;color:var(--ink);border:1.5px solid var(--brown);cursor:pointer;box-shadow:0 8px 20px rgba(110,79,69,.14)}
+.btn-and.btn-primary:hover{background:#FBF3EE}
 .btn:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 .meta{margin:12px 0 0;font-size:13px;color:var(--ink-2)}
 
