@@ -98,7 +98,7 @@ public sealed partial class WindowsCommandExecutor : IDeviceCommandExecutor
             return act switch
             {
                 "open_url" => ExecuteOpenUrl(p),
-                "open_app" => ExecuteOpenApp(p),
+                "open_app" => await ExecuteOpenAppDynamicAsync(p, ct),
                 "close_app" => await ExecuteCloseAppAsync(p),
                 "list_running_apps" => ExecuteListRunningApps(),
                 "media_play_pause" => SendMediaKey(0xB3, "Media playback toggled."),
@@ -123,6 +123,13 @@ public sealed partial class WindowsCommandExecutor : IDeviceCommandExecutor
                 "open_folder" => ExecuteOpenFolder(p),
                 "open_file" => ExecuteOpenFile(p),
                 "send_file" => await ExecuteSendFileAsync(p, ct),
+                "list_windows" => ExecuteListWindows(),
+                "focus_window" => ExecuteFocusWindow(p),
+                "uia_find" => ExecuteUiaFind(p),
+                "uia_invoke" => await ExecuteUiaInvokeAsync(p),
+                "vision_click" => ExecuteVisionClick(p),
+                "vision_type" => await ExecuteVisionTypeAsync(p),
+                "browser_task" => await ExecuteBrowserTaskAsync(p, ct),
                 _ => new("error", new() { ["message"] = $"Unsupported action: '{action}'" }, ErrorCode: "TOOL_NOT_AVAILABLE")
             };
         }
@@ -162,18 +169,6 @@ public sealed partial class WindowsCommandExecutor : IDeviceCommandExecutor
 
         Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
         return new("success", new() { ["message"] = $"Opened URL: {uri.AbsoluteUri}" });
-    }
-
-    private static CommandExecutionResult ExecuteOpenApp(JsonElement p)
-    {
-        var appName = GetStr(p, "app_name");
-        if (!CommandValidator.TryResolveAllowedApp(appName, out var target))
-        {
-            return new("error", new() { ["message"] = $"Application '{appName}' is not in the permitted apps allowlist." });
-        }
-
-        Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
-        return new("success", new() { ["message"] = $"{appName} opened successfully." });
     }
 
     private async Task<CommandExecutionResult> ExecuteCloseAppAsync(JsonElement p)

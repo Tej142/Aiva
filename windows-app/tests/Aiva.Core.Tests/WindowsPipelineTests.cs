@@ -93,6 +93,13 @@ public sealed class WindowsPipelineTests
         Assert.Contains(tools, t => t.Name == "sleep" && t.DangerLevel == "high");
         Assert.Contains(tools, t => t.Name == "send_file");
         Assert.Contains(tools, t => t.Name == "get_system_status");
+        Assert.Contains(tools, t => t.Name == "list_windows");
+        Assert.Contains(tools, t => t.Name == "focus_window");
+        Assert.Contains(tools, t => t.Name == "uia_find");
+        Assert.Contains(tools, t => t.Name == "uia_invoke");
+        Assert.Contains(tools, t => t.Name == "vision_click");
+        Assert.Contains(tools, t => t.Name == "vision_type");
+        Assert.Contains(tools, t => t.Name == "browser_task");
 
         var tmpDir = Path.Combine(Path.GetTempPath(), "aiva_perm_test_" + Guid.NewGuid().ToString("N"));
         try
@@ -108,6 +115,12 @@ public sealed class WindowsPipelineTests
             Assert.True(perms.IsActionPermitted("show_notification"));
             Assert.True(perms.IsActionPermitted("send_file"));
             Assert.True(perms.IsActionPermitted("get_system_status"));
+            Assert.True(perms.IsActionPermitted("list_windows"));
+            Assert.True(perms.IsActionPermitted("focus_window"));
+            Assert.True(perms.IsActionPermitted("uia_find"));
+            Assert.True(perms.IsActionPermitted("uia_invoke"));
+            Assert.True(perms.IsActionPermitted("vision_click"));
+            Assert.True(perms.IsActionPermitted("browser_task"));
             Assert.False(perms.IsActionPermitted("shutdown")); // SystemPower defaults false
         }
         finally
