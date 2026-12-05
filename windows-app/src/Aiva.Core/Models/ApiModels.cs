@@ -95,6 +95,18 @@ public sealed class RefreshResponse
     public TokenPair? Tokens { get; set; }
 }
 
+public sealed class DeviceStateDto
+{
+    [JsonPropertyName("locked")]
+    public bool Locked { get; set; }
+
+    [JsonPropertyName("paused")]
+    public bool Paused { get; set; }
+
+    [JsonPropertyName("battery")]
+    public Dictionary<string, object?>? Battery { get; set; }
+}
+
 public sealed class DeviceDto
 {
     [JsonPropertyName("id")]
@@ -117,6 +129,15 @@ public sealed class DeviceDto
 
     [JsonPropertyName("is_online")]
     public bool IsOnline { get; set; }
+
+    [JsonPropertyName("approved")]
+    public bool Approved { get; set; } = true;
+
+    [JsonPropertyName("capabilities")]
+    public List<Aiva.Core.Services.DeviceToolSchema> Capabilities { get; set; } = [];
+
+    [JsonPropertyName("state")]
+    public DeviceStateDto? State { get; set; }
 
     [JsonPropertyName("last_seen")]
     public double LastSeen { get; set; }
@@ -156,6 +177,75 @@ public sealed class RegisterDeviceResponse
 
     [JsonPropertyName("device_token")]
     public string DeviceToken { get; set; } = "";
+
+    [JsonPropertyName("tokens")]
+    public TokenPair? Tokens { get; set; }
+
+    [JsonPropertyName("requires_approval")]
+    public bool RequiresApproval { get; set; }
+}
+
+public sealed class ArtifactDto
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = "";
+
+    [JsonPropertyName("filename")]
+    public string Filename { get; set; } = "";
+
+    [JsonPropertyName("mime_type")]
+    public string MimeType { get; set; } = "";
+
+    [JsonPropertyName("size_bytes")]
+    public long SizeBytes { get; set; }
+
+    [JsonPropertyName("sha256")]
+    public string Sha256 { get; set; } = "";
+
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = "";
+
+    [JsonPropertyName("signed_url")]
+    public string SignedUrl { get; set; } = "";
+
+    [JsonPropertyName("expires_at")]
+    public double ExpiresAt { get; set; }
+}
+
+public sealed class ArtifactUploadTicketDto
+{
+    [JsonPropertyName("artifact_id")]
+    public string ArtifactId { get; set; } = "";
+
+    [JsonPropertyName("upload_path")]
+    public string UploadPath { get; set; } = "";
+
+    [JsonPropertyName("mime_type")]
+    public string MimeType { get; set; } = "";
+
+    [JsonPropertyName("expires_at")]
+    public double ExpiresAt { get; set; }
+}
+
+public sealed class DeviceApprovalDto
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = "";
+
+    [JsonPropertyName("device_id")]
+    public string DeviceId { get; set; } = "";
+
+    [JsonPropertyName("device_name")]
+    public string DeviceName { get; set; } = "";
+
+    [JsonPropertyName("platform")]
+    public string Platform { get; set; } = "";
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "pending";
+
+    [JsonPropertyName("created_at")]
+    public double CreatedAt { get; set; }
 }
 
 public sealed class AuditLogEntry

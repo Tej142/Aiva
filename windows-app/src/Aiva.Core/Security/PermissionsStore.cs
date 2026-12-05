@@ -100,13 +100,16 @@ public sealed class PermissionsStore
         var cfg = GetSnapshot();
         return act switch
         {
-            "open_app" or "close_app" or "open_url" or "list_running_apps" or "show_toast" => cfg.OpenApps,
-            "media_play_pause" or "media_next" or "media_prev" or "volume_mute" or "volume_set" or "brightness_set" => cfg.MediaVolume,
-            "type_text" or "press_key" or "hotkey" or "clipboard_get" or "clipboard_set" => cfg.KeyboardInput,
-            "list_files" or "search_files" or "open_file" or "open_folder" => cfg.Files,
-            "screenshot" => cfg.Screenshot,
+            "open_app" or "close_app" or "open_url" or "list_running_apps" or "show_toast" or "show_notification"
+                or "list_windows" or "focus_window" or "browser_task" => cfg.OpenApps,
+            "media_play_pause" or "media_next" or "media_prev" or "volume_mute" or "volume_set" or "set_volume"
+                or "brightness_set" or "set_brightness" => cfg.MediaVolume,
+            "type_text" or "press_key" or "hotkey" or "clipboard_get" or "get_clipboard" or "clipboard_set" or "set_clipboard"
+                or "uia_find" or "uia_invoke" or "vision_click" or "vision_type" => cfg.KeyboardInput,
+            "list_files" or "search_files" or "open_file" or "open_folder" or "send_file" => cfg.Files,
+            "screenshot" or "take_screenshot" or "list_monitors" => cfg.Screenshot,
             "lock_screen" => cfg.LockScreen || cfg.SystemPower,
-            "get_device_info" or "system_info" => cfg.SystemInfo,
+            "get_device_info" or "system_info" or "get_system_status" => cfg.SystemInfo,
             "shutdown" or "restart" or "sleep" or "hibernate" => cfg.SystemPower,
             _ => false
         };

@@ -1,27 +1,29 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Aiva.Core.Models;
 using Aiva.Core.Security;
 using Aiva.Core.Services;
 using NAudio.CoreAudioApi;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Graphics.Imaging;
-using Windows.Storage.Streams;
 using Windows.UI.Notifications;
 
 namespace Aiva.Desktop.Services;
 
 /// <summary>
 /// Native Windows API implementation of AIVA device control commands.
-/// Every command validates capability permissions, path/app allowlists,
+/// Every command validates capability permissions, lock state, path/app allowlists,
 /// and prompts explicitly via UI dispatcher for destructive actions.
 /// </summary>
-public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
+public sealed partial class WindowsCommandExecutor : IDeviceCommandExecutor
 {
     private readonly PermissionsStore _perms;
     private readonly Func<string, string, Task<bool>> _confirmAsync;
     private readonly Action<Action> _dispatchToUi;
     private readonly Action<string, string>? _showBalloonFallback;
+    private readonly ILockStateProvider _lockState;
+    private readonly IAivaApiClient? _api;
 
     public bool IsPaused { get; set; }
 
@@ -29,12 +31,35 @@ public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
         PermissionsStore perms,
         Func<string, string, Task<bool>> confirmAsync,
         Action<Action> dispatchToUi,
-        Action<string, string>? showBalloonFallback = null)
+        Action<string, string>? showBalloonFallback = null,
+        ILockStateProvider? lockState = null,
+        IAivaApiClient? apiClient = null)
     {
         _perms = perms;
         _confirmAsync = confirmAsync;
         _dispatchToUi = dispatchToUi;
         _showBalloonFallback = showBalloonFallback;
+        _lockState = lockState ?? new WindowsLockStateMonitor(subscribeSystemEvents: true);
+        _api = apiClient;
+    }
+
+    public Dictionary<string, object?> GetHeartbeatState()
+    {
+        Dictionary<string, object?>? battery = null;
+        if (GetSystemPowerStatus(out var pwr) && pwr.BatteryFlag != 128 && pwr.BatteryLifePercent <= 100)
+        {
+            battery = new()
+            {
+                ["percent"] = (int)pwr.BatteryLifePercent,
+                ["charging"] = pwr.ACLineStatus == 1
+            };
+        }
+        return new()
+        {
+            ["locked"] = _lockState.IsLocked,
+            ["paused"] = IsPaused,
+            ["battery"] = battery
+        };
     }
 
     public async Task<CommandExecutionResult> ExecuteAsync(string action, JsonElement p, CancellationToken ct = default)
@@ -45,7 +70,7 @@ public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
             {
                 ["error"] = "control_paused",
                 ["message"] = "Device control is paused by user from the system tray."
-            });
+            }, ErrorCode: "CONTROL_PAUSED");
         }
 
         var act = (action ?? "").Trim().ToLowerInvariant();
@@ -55,7 +80,17 @@ public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
             {
                 ["error"] = "permission_denied",
                 ["message"] = $"Action '{action}' is blocked because its capability group is disabled in Settings."
-            });
+            }, ErrorCode: "PERMISSION_DENIED");
+        }
+
+        if (_lockState.IsLocked && act is "screenshot" or "take_screenshot" or "type_text" or "press_key" or "hotkey"
+            or "vision_click" or "vision_type" or "uia_find" or "uia_invoke")
+        {
+            return new("error", new()
+            {
+                ["error"] = "pc_locked",
+                ["message"] = "Your laptop is locked. Unlock it first."
+            }, ErrorCode: "PC_LOCKED");
         }
 
         try
@@ -70,24 +105,42 @@ public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
                 "media_next" => SendMediaKey(0xB0, "Next track triggered."),
                 "media_prev" => SendMediaKey(0xB1, "Previous track triggered."),
                 "volume_mute" => ExecuteVolumeMute(),
-                "volume_set" => ExecuteVolumeSet(p),
-                "brightness_set" => await ExecuteBrightnessSetAsync(p, ct),
+                "volume_set" or "set_volume" => ExecuteVolumeSet(p),
+                "brightness_set" or "set_brightness" => await ExecuteBrightnessSetAsync(p, ct),
                 "type_text" => await ExecuteTypeTextAsync(p),
                 "press_key" => ExecutePressKey(p),
                 "hotkey" => ExecuteHotkey(p),
-                "clipboard_get" => await ExecuteClipboardGetAsync(),
-                "clipboard_set" => await ExecuteClipboardSetAsync(p),
-                "show_toast" => ExecuteShowToast(p),
-                "screenshot" => await ExecuteScreenshotAsync(),
+                "clipboard_get" or "get_clipboard" => await ExecuteClipboardGetAsync(),
+                "clipboard_set" or "set_clipboard" => await ExecuteClipboardSetAsync(p),
+                "show_toast" or "show_notification" => ExecuteShowToast(p),
+                "list_monitors" => ExecuteListMonitors(),
+                "screenshot" or "take_screenshot" => await ExecuteScreenshotAsync(p, ct),
                 "lock_screen" => ExecuteLockScreen(),
                 "sleep" or "hibernate" or "restart" or "shutdown" => await ExecutePowerAsync(act),
-                "get_device_info" or "system_info" => ExecuteGetDeviceInfo(),
+                "get_device_info" or "system_info" or "get_system_status" => ExecuteGetDeviceInfo(),
                 "list_files" => ExecuteListFiles(p),
                 "search_files" => ExecuteSearchFiles(p),
                 "open_folder" => ExecuteOpenFolder(p),
                 "open_file" => ExecuteOpenFile(p),
-                _ => new("error", new() { ["message"] = $"Unsupported action: '{action}'" })
+                "send_file" => await ExecuteSendFileAsync(p, ct),
+                _ => new("error", new() { ["message"] = $"Unsupported action: '{action}'" }, ErrorCode: "TOOL_NOT_AVAILABLE")
             };
+        }
+        catch (Win32Exception w32) when (w32.NativeErrorCode is 740 or 5)
+        {
+            return new("error", new()
+            {
+                ["error"] = "elevation_required",
+                ["message"] = "This action requires administrator approval (UAC) on the PC. Please approve or complete it directly on your laptop."
+            }, ErrorCode: "ELEVATION_REQUIRED");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return new("error", new()
+            {
+                ["error"] = "elevation_required",
+                ["message"] = "Access denied or UAC elevation required on the PC. Please approve or perform it directly on your laptop."
+            }, ErrorCode: "ELEVATION_REQUIRED");
         }
         catch (Exception ex)
         {
@@ -95,7 +148,7 @@ public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
             {
                 ["error"] = ex.Message,
                 ["message"] = $"Execution error: {ex.Message}"
-            });
+            }, ErrorCode: "EXECUTION_ERROR");
         }
     }
 
@@ -362,65 +415,68 @@ public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
         }
     }
 
-    private static async Task<CommandExecutionResult> ExecuteScreenshotAsync()
+    private static CommandExecutionResult ExecuteListMonitors()
     {
-        int w = GetSystemMetrics(0); // SM_CXSCREEN
-        int h = GetSystemMetrics(1); // SM_CYSCREEN
-        if (w <= 0 || h <= 0)
+        var monitors = ScreenCaptureService.ListMonitors();
+        var items = monitors.Select(m => new Dictionary<string, object?>
         {
-            return new("error", new() { ["message"] = "Invalid primary screen bounds." });
+            ["index"] = m.Index,
+            ["device_name"] = m.DeviceName,
+            ["is_primary"] = m.IsPrimary,
+            ["left"] = m.Left,
+            ["top"] = m.Top,
+            ["width"] = m.Width,
+            ["height"] = m.Height,
+            ["dpi_x"] = m.DpiX,
+            ["dpi_y"] = m.DpiY,
+            ["scale"] = m.Scale
+        }).ToList();
+        return new("success", new()
+        {
+            ["monitors"] = items,
+            ["count"] = items.Count,
+            ["message"] = $"Detected {items.Count} monitor(s)."
+        });
+    }
+
+    private async Task<CommandExecutionResult> ExecuteScreenshotAsync(JsonElement p, CancellationToken ct)
+    {
+        var monitor = GetStr(p, "monitor") ?? "primary";
+        var cap = await ScreenCaptureService.CaptureAsync(monitor);
+        if (!cap.Success || cap.JpegBytes == null)
+        {
+            return new("error", new()
+            {
+                ["message"] = cap.Warning ?? "Failed to capture screenshot.",
+                ["monitor"] = cap.MonitorLabel
+            }, ErrorCode: cap.ErrorCode ?? "CAPTURE_FAILED");
         }
 
-        IntPtr screenDc = GetDC(IntPtr.Zero);
-        IntPtr memDc = CreateCompatibleDC(screenDc);
-        IntPtr hBitmap = CreateCompatibleBitmap(screenDc, w, h);
-        IntPtr oldBitmap = SelectObject(memDc, hBitmap);
-        try
+        if (_api != null)
         {
-            BitBlt(memDc, 0, 0, w, h, screenDc, 0, 0, 0x00CC0020); // SRCCOPY
-
-            var bmi = new BITMAPINFO
+            var filename = $"screenshot_{DateTimeOffset.UtcNow:yyyyMMdd_HHmmss}.jpg";
+            var upRes = await _api.UploadArtifactAsync(cap.JpegBytes, filename, "image/jpeg", ct);
+            if (upRes.Ok && upRes.Data != null)
             {
-                biSize = (uint)Marshal.SizeOf<BITMAPINFO>(),
-                biWidth = w,
-                biHeight = -h, // top-down BGRA
-                biPlanes = 1,
-                biBitCount = 32,
-                biCompression = 0 // BI_RGB
-            };
-            var bgra = new byte[w * h * 4];
-            int scanlines = GetDIBits(memDc, hBitmap, 0, (uint)h, bgra, ref bmi, 0);
-            if (scanlines == 0)
-            {
-                return new("error", new() { ["message"] = "Failed to capture screen pixels." });
+                return new("success", new()
+                {
+                    ["message"] = $"Screenshot captured ({cap.MonitorLabel}, {cap.Width}x{cap.Height}).",
+                    ["width"] = cap.Width,
+                    ["height"] = cap.Height,
+                    ["monitor"] = cap.MonitorLabel,
+                    ["artifact_id"] = upRes.Data.Id
+                }, Artifacts: [upRes.Data]);
             }
-
-            using var ras = new InMemoryRandomAccessStream();
-            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, ras);
-            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)w, (uint)h, 96, 96, bgra);
-            await encoder.FlushAsync();
-
-            var pngBytes = new byte[ras.Size];
-            ras.Seek(0);
-            using (var reader = new DataReader(ras.GetInputStreamAt(0)))
-            {
-                await reader.LoadAsync((uint)pngBytes.Length);
-                reader.ReadBytes(pngBytes);
-            }
-
-            return new("success", new()
-            {
-                ["message"] = "Screenshot captured successfully.",
-                ["screenshot_base64"] = Convert.ToBase64String(pngBytes)
-            });
         }
-        finally
+
+        return new("success", new()
         {
-            SelectObject(memDc, oldBitmap);
-            DeleteObject(hBitmap);
-            DeleteDC(memDc);
-            ReleaseDC(IntPtr.Zero, screenDc);
-        }
+            ["message"] = $"Screenshot captured ({cap.MonitorLabel}, {cap.Width}x{cap.Height}).",
+            ["width"] = cap.Width,
+            ["height"] = cap.Height,
+            ["monitor"] = cap.MonitorLabel,
+            ["screenshot_base64"] = Convert.ToBase64String(cap.JpegBytes)
+        });
     }
 
     private static CommandExecutionResult ExecuteLockScreen()
@@ -431,10 +487,13 @@ public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
 
     private async Task<CommandExecutionResult> ExecutePowerAsync(string act)
     {
-        bool allowed = await _confirmAsync($"Confirm {act.ToUpperInvariant()}", $"AIVA is requesting to {act} this PC. Proceed?");
+        var contactWarn = act is "sleep" or "hibernate" or "shutdown"
+            ? " AIVA will lose contact with this PC until it wakes or boots back up (consider Restart instead)."
+            : "";
+        bool allowed = await _confirmAsync($"Confirm {act.ToUpperInvariant()}", $"AIVA is requesting to {act} this PC.{contactWarn} Proceed?");
         if (!allowed)
         {
-            return new("denied", new() { ["message"] = $"Action '{act}' was declined by user." });
+            return new("denied", new() { ["message"] = $"Action '{act}' was declined by user." }, ErrorCode: "USER_DENIED");
         }
 
         switch (act)
@@ -455,7 +514,7 @@ public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
         return new("success", new() { ["message"] = $"Initiated {act}." });
     }
 
-    private static CommandExecutionResult ExecuteGetDeviceInfo()
+    private CommandExecutionResult ExecuteGetDeviceInfo()
     {
         var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
         GlobalMemoryStatusEx(ref mem);
@@ -473,18 +532,24 @@ public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
             };
         }
 
+        var monitors = ScreenCaptureService.ListMonitors();
+        bool locked = _lockState.IsLocked;
         double uptimeHours = Math.Round(Environment.TickCount64 / 3_600_000.0, 1);
         var batMsg = battery != null ? $" Battery: {battery["percent"]}%{(true.Equals(battery["charging"]) ? " (charging)" : "")}." : "";
+        var lockMsg = locked ? " Screen is locked." : " Screen is unlocked.";
         return new("success", new()
         {
             ["hostname"] = Environment.MachineName,
             ["platform"] = "win32",
+            ["locked"] = locked,
+            ["paused"] = IsPaused,
+            ["monitors_count"] = monitors.Count,
             ["uptime_hours"] = uptimeHours,
             ["cpu_cores"] = Environment.ProcessorCount,
             ["memory_used_gb"] = usedGb,
             ["memory_total_gb"] = totalGb,
             ["battery"] = battery,
-            ["message"] = $"{Environment.MachineName}: {usedGb:0.0}/{totalGb:0.0} GB RAM used, uptime {uptimeHours:0.0}h.{batMsg}"
+            ["message"] = $"{Environment.MachineName}: {usedGb:0.0}/{totalGb:0.0} GB RAM used, uptime {uptimeHours:0.0}h.{batMsg}{lockMsg}"
         });
     }
 
@@ -672,6 +737,77 @@ public sealed class WindowsCommandExecutor : IDeviceCommandExecutor
 
         Process.Start(new ProcessStartInfo(resolved) { UseShellExecute = true });
         return new("success", new() { ["path"] = resolved, ["message"] = $"Opened file: {Path.GetFileName(resolved)}" });
+    }
+
+    private async Task<CommandExecutionResult> ExecuteSendFileAsync(JsonElement p, CancellationToken ct)
+    {
+        var rawTarget = GetStr(p, "path") ?? GetStr(p, "file_name") ?? "";
+        if (string.IsNullOrWhiteSpace(rawTarget))
+        {
+            return new("error", new() { ["message"] = "File path or name is required." });
+        }
+
+        string? resolved = null;
+        if (Path.IsPathRooted(rawTarget))
+        {
+            resolved = Path.GetFullPath(rawTarget);
+        }
+        else
+        {
+            var hint = GetStr(p, "folder");
+            var dirs = !string.IsNullOrWhiteSpace(hint)
+                ? new[] { _perms.ResolveSafeFolder(hint) }
+                : new[] { _perms.ResolveSafeFolder("downloads"), _perms.ResolveSafeFolder("desktop"), _perms.ResolveSafeFolder("documents") };
+            foreach (var d in dirs.Where(x => x != null))
+            {
+                var cand = Path.Combine(d!, rawTarget);
+                if (File.Exists(cand))
+                {
+                    resolved = cand;
+                    break;
+                }
+            }
+        }
+
+        if (resolved == null || !_perms.IsPathAllowed(resolved) || PermissionsStore.IsSensitiveEntry(Path.GetFileName(resolved), resolved))
+        {
+            return new("denied", new() { ["message"] = $"Access denied or path outside safe user directories: '{rawTarget}'." }, ErrorCode: "PERMISSION_DENIED");
+        }
+        if (!File.Exists(resolved))
+        {
+            return new("error", new() { ["message"] = $"File not found: '{rawTarget}'." }, ErrorCode: "FILE_NOT_FOUND");
+        }
+        var fi = new FileInfo(resolved);
+        if (fi.Length > 15 * 1024 * 1024)
+        {
+            return new("error", new() { ["message"] = $"File '{fi.Name}' exceeds 15 MB transfer limit." }, ErrorCode: "FILE_TOO_LARGE");
+        }
+        if (_api == null)
+        {
+            return new("error", new() { ["message"] = "Artifact upload client is not available." }, ErrorCode: "UPLOAD_UNAVAILABLE");
+        }
+
+        var bytes = await File.ReadAllBytesAsync(resolved, ct);
+        var mime = fi.Extension.ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            ".pdf" => "application/pdf",
+            ".txt" or ".md" or ".log" or ".csv" or ".json" => "text/plain",
+            _ => "application/octet-stream"
+        };
+        var upRes = await _api.UploadArtifactAsync(bytes, fi.Name, mime, ct);
+        if (!upRes.Ok || upRes.Data == null)
+        {
+            return new("error", new() { ["message"] = $"Upload failed: {upRes.ErrorMessage}" }, ErrorCode: "UPLOAD_FAILED");
+        }
+        return new("success", new()
+        {
+            ["message"] = $"Uploaded '{fi.Name}' ({CommandValidator.FormatBytes(fi.Length)}).",
+            ["path"] = resolved,
+            ["artifact_id"] = upRes.Data.Id
+        }, Artifacts: [upRes.Data]);
     }
 
     private Task RunOnUiAsync(Action action)

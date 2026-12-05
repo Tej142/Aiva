@@ -27,8 +27,10 @@ public sealed partial class MainWindow : Window
     private readonly VoiceAudioService _voiceAudio;
     private readonly WakeWordService _wakeWord;
     private readonly ChatViewModel _chatVm;
+    private readonly WindowsLockStateMonitor _lockMonitor;
     private readonly WindowsCommandExecutor _executor;
     private readonly DeviceWebSocketAgent _deviceAgent;
+    private readonly IAivaApiClient _apiClient;
 
     private AppWindow? _appWindow;
     private IntPtr _hwnd;
@@ -86,13 +88,22 @@ public sealed partial class MainWindow : Window
             NavTextDevices, NavTextTools, NavTextDiscovery, NavTextSettings, NavTextHelp
         ];
 
+        _apiClient = apiClient;
+        _lockMonitor = new WindowsLockStateMonitor(subscribeSystemEvents: true);
         _executor = new WindowsCommandExecutor(
             _permissionsStore,
             ConfirmActionAsync,
             action => DispatcherQueue.TryEnqueue(() => action()),
-            (t, m) => _tray.ShowBalloon(t, m));
+            (t, m) => _tray.ShowBalloon(t, m),
+            _lockMonitor,
+            apiClient);
 
-        _deviceAgent = new DeviceWebSocketAgent(_configStore, _tokenStore, _executor);
+        _deviceAgent = new DeviceWebSocketAgent(
+            _configStore,
+            _tokenStore,
+            _executor,
+            stateProvider: () => _executor.GetHeartbeatState(),
+            toolsProvider: WindowsToolCatalog.GetAllTools);
 
         ConfigureWindowAndTitleBar();
         BrandTitleText.Text = AppVersionInfo.AppDisplayName;
@@ -203,6 +214,7 @@ public sealed partial class MainWindow : Window
         _tray.PauseToggled += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             _executor.IsPaused = !_executor.IsPaused;
+            ControlPausedBanner.Visibility = _executor.IsPaused ? Visibility.Visible : Visibility.Collapsed;
             _tray.UpdateStatus(_vm.DeviceConnectionLabel, _executor.IsPaused);
             _vm.AddNotification("Device Control", _executor.IsPaused ? "Paused remote device control." : "Resumed remote device control.");
         });
@@ -237,6 +249,7 @@ public sealed partial class MainWindow : Window
         _wakeWord.Dispose();
         _voiceAudio.Dispose();
         _deviceAgent.Dispose();
+        _lockMonitor.Dispose();
         _hudPush.Dispose();
         _tray.Dispose();
     }
@@ -357,6 +370,19 @@ public sealed partial class MainWindow : Window
             }
         });
 
+        _deviceAgent.ControllingStateChanged += (_, activeTool) => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (string.IsNullOrWhiteSpace(activeTool))
+            {
+                RemoteControlBanner.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                RemoteControlBannerText.Text = $"AIVA is controlling this PC — {activeTool}";
+                RemoteControlBanner.Visibility = Visibility.Visible;
+            }
+        });
+
         _deviceAgent.ActivityRecorded += (_, entry) => DispatcherQueue.TryEnqueue(() =>
         {
             _deviceAgent.RecentActivity.Insert(0, entry);
@@ -366,12 +392,38 @@ public sealed partial class MainWindow : Window
             }
         });
 
-        _hudPush.MessageReceived += (_, push) => DispatcherQueue.TryEnqueue(() =>
+        _hudPush.MessageReceived += (_, push) => DispatcherQueue.TryEnqueue(async () =>
         {
             if (push.Type == "verification_unlocked")
             {
                 _ = _authSession.RestoreSessionAsync();
                 _vm.AddNotification("WhatsApp Verified", "Device control is now unlocked.");
+            }
+            else if (push.Type == "device_approval_requested")
+            {
+                if (push.Payload.TryGetProperty("device", out var devEl))
+                {
+                    var devId = devEl.TryGetProperty("id", out var idP) ? (idP.GetString() ?? "") : "";
+                    var devName = devEl.TryGetProperty("name", out var nP) ? (nP.GetString() ?? "New Device") : "New Device";
+                    var plat = devEl.TryGetProperty("platform", out var pP) ? (pP.GetString() ?? "") : "";
+                    if (!string.IsNullOrEmpty(devId))
+                    {
+                        bool allow = await ConfirmActionAsync(
+                            "Approve New Device",
+                            $"'{devName}' ({plat}) wants to connect to your AIVA account. Approve this device?");
+                        if (allow)
+                        {
+                            await _apiClient.ApproveDeviceAsync(devId);
+                            _vm.AddNotification("Device Approved", $"Approved '{devName}'.");
+                        }
+                        else
+                        {
+                            await _apiClient.DenyDeviceAsync(devId);
+                            _vm.AddNotification("Device Denied", $"Denied '{devName}'.");
+                        }
+                        _ = DevicesPageView.RefreshAsync();
+                    }
+                }
             }
             else if (push.Type is "reminder" or "workflow_result" or "memory_notification")
             {

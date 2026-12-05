@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.Net.NetworkInformation;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -7,7 +9,11 @@ using Aiva.Core.Security;
 
 namespace Aiva.Core.Services;
 
-public sealed record CommandExecutionResult(string Status, Dictionary<string, object?> Output);
+public sealed record CommandExecutionResult(
+    string Status,
+    Dictionary<string, object?> Output,
+    string? ErrorCode = null,
+    List<ArtifactDto>? Artifacts = null);
 
 public interface IDeviceCommandExecutor
 {
@@ -45,15 +51,19 @@ public sealed class DeviceNotificationEventArgs : EventArgs
 /// </summary>
 public sealed class DeviceWebSocketAgent : IDisposable
 {
-    private const int HeartbeatIntervalMs = 20_000;
+    private const int HeartbeatIntervalMs = 15_000;
     private const int InitialBackoffMs = 1_000;
     private const int MaxBackoffMs = 30_000;
 
     private readonly IConfigStore _configStore;
     private readonly ISecureTokenStore _tokenStore;
     private readonly IDeviceCommandExecutor _executor;
+    private readonly Func<Dictionary<string, object?>>? _stateProvider;
+    private readonly Func<List<DeviceToolSchema>>? _toolsProvider;
     private readonly string _localAuditFile;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, (DateTimeOffset SeenAt, CommandExecutionResult Result)> _idempotencyCache = new();
+    private CancellationTokenSource? _reconnectWakeCts;
 
     private CancellationTokenSource? _runCts;
     private Task? _loopTask;
@@ -66,21 +76,41 @@ public sealed class DeviceWebSocketAgent : IDisposable
     public event EventHandler<DeviceStatusEventArgs>? StatusChanged;
     public event EventHandler<DeviceNotificationEventArgs>? ServerPushReceived;
     public event EventHandler<LocalActivityEntry>? ActivityRecorded;
+    public event EventHandler<string>? ControllingStateChanged;
 
     public DeviceWebSocketAgent(
         IConfigStore configStore,
         ISecureTokenStore tokenStore,
         IDeviceCommandExecutor executor,
-        string? auditDirectory = null)
+        string? auditDirectory = null,
+        Func<Dictionary<string, object?>>? stateProvider = null,
+        Func<List<DeviceToolSchema>>? toolsProvider = null)
     {
         _configStore = configStore;
         _tokenStore = tokenStore;
         _executor = executor;
+        _stateProvider = stateProvider;
+        _toolsProvider = toolsProvider;
         var dir = auditDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Aiva");
         Directory.CreateDirectory(dir);
         _localAuditFile = Path.Combine(dir, "local_audit.jsonl");
+
+        try
+        {
+            NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
+            NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+        }
+        catch
+        {
+            // NetworkChange may not be available in all sandbox environments
+        }
+    }
+
+    private void OnNetworkChanged(object? sender, EventArgs e)
+    {
+        try { _reconnectWakeCts?.Cancel(); } catch { }
     }
 
     public void Start()
@@ -155,11 +185,22 @@ public sealed class DeviceWebSocketAgent : IDisposable
             SetState(DeviceConnectionState.Reconnecting, $"Reconnecting in {backoffMs / 1000}s...");
             try
             {
-                await Task.Delay(backoffMs, ct);
+                using var wakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                _reconnectWakeCts = wakeCts;
+                await Task.Delay(backoffMs, wakeCts.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // Network changed; retry immediately
+                backoffMs = InitialBackoffMs;
             }
             catch (OperationCanceledException)
             {
                 break;
+            }
+            finally
+            {
+                _reconnectWakeCts = null;
             }
             backoffMs = Math.Min(backoffMs * 2, MaxBackoffMs);
         }
@@ -174,11 +215,13 @@ public sealed class DeviceWebSocketAgent : IDisposable
                 await Task.Delay(HeartbeatIntervalMs, ct);
                 if (ws.State != WebSocketState.Open) break;
 
+                var state = _stateProvider?.Invoke() ?? new Dictionary<string, object?> { ["paused"] = _executor.IsPaused };
                 await SendJsonAsync(ws, new
                 {
-                    v = 1,
+                    v = 2,
                     type = "heartbeat",
-                    timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    state
                 }, ct);
             }
             catch (OperationCanceledException)
@@ -257,9 +300,30 @@ public sealed class DeviceWebSocketAgent : IDisposable
             {
                 case "connected":
                     SetState(DeviceConnectionState.Connected, "Device online and ready.");
+                    if (_toolsProvider != null)
+                    {
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var tools = _toolsProvider();
+                                await SendJsonAsync(ws, new
+                                {
+                                    v = 2,
+                                    type = "capabilities",
+                                    tools
+                                }, ct);
+                            }
+                            catch
+                            {
+                                // Non-fatal
+                            }
+                        }, ct);
+                    }
                     return false;
 
                 case "heartbeat_ack":
+                case "capabilities_ack":
                     return false;
 
                 case "error":
@@ -307,7 +371,11 @@ public sealed class DeviceWebSocketAgent : IDisposable
     private async Task ExecuteCommandFrameAsync(ClientWebSocket ws, JsonElement root, CancellationToken ct)
     {
         var id = root.TryGetProperty("id", out var idProp) ? (idProp.GetString() ?? "") : "";
-        var action = root.TryGetProperty("action", out var actProp) ? (actProp.GetString() ?? "") : "";
+        bool isV2 = root.TryGetProperty("tool", out _)
+            || (root.TryGetProperty("v", out var vProp) && vProp.ValueKind == JsonValueKind.Number && vProp.GetInt32() >= 2);
+        var action = root.TryGetProperty("tool", out var toolProp) && !string.IsNullOrWhiteSpace(toolProp.GetString())
+            ? toolProp.GetString()!
+            : (root.TryGetProperty("action", out var actProp) ? (actProp.GetString() ?? "") : "");
         var hasParams = root.TryGetProperty("params", out var paramsEl);
         if (!hasParams)
         {
@@ -315,16 +383,53 @@ public sealed class DeviceWebSocketAgent : IDisposable
             paramsEl = emptyDoc.RootElement.Clone();
         }
 
+        // Check command expiry
+        if (root.TryGetProperty("expires_at", out var expProp) && expProp.TryGetDouble(out var expUnix))
+        {
+            if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() > expUnix)
+            {
+                await SendJsonAsync(ws, new
+                {
+                    v = 2,
+                    type = "result",
+                    id,
+                    status = "error",
+                    error_code = "EXPIRED",
+                    result = new Dictionary<string, object?> { ["message"] = "Command envelope expired before execution." },
+                    artifacts = Array.Empty<ArtifactDto>()
+                }, ct);
+                return;
+            }
+        }
+
+        // Idempotency check by command id
+        if (!string.IsNullOrEmpty(id) && _idempotencyCache.TryGetValue(id, out var cached) &&
+            (DateTimeOffset.UtcNow - cached.SeenAt).TotalMinutes < 5)
+        {
+            await SendJsonAsync(ws, new
+            {
+                v = 2,
+                type = "result",
+                id,
+                status = cached.Result.Status == "success" ? "ok" : cached.Result.Status,
+                error_code = cached.Result.ErrorCode,
+                result = cached.Result.Output,
+                artifacts = cached.Result.Artifacts ?? []
+            }, ct);
+            return;
+        }
+
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            await SendJsonAsync(ws, new { v = 1, type = "ack", id }, ct);
+            await SendJsonAsync(ws, new { v = 2, type = "ack", id }, ct);
         }
         catch
         {
             // Continue executing even if ack send failed
         }
 
+        ControllingStateChanged?.Invoke(this, action);
         CommandExecutionResult execResult;
         try
         {
@@ -332,19 +437,39 @@ public sealed class DeviceWebSocketAgent : IDisposable
         }
         catch (Exception ex)
         {
-            execResult = new CommandExecutionResult("error", new Dictionary<string, object?> { ["message"] = ex.Message });
+            execResult = new CommandExecutionResult("error", new Dictionary<string, object?> { ["message"] = ex.Message }, "EXECUTION_ERROR");
+        }
+        finally
+        {
+            ControllingStateChanged?.Invoke(this, "");
         }
         sw.Stop();
 
+        if (!string.IsNullOrEmpty(id))
+        {
+            _idempotencyCache[id] = (DateTimeOffset.UtcNow, execResult);
+            if (_idempotencyCache.Count > 200)
+            {
+                foreach (var oldKey in _idempotencyCache.Where(kv => (DateTimeOffset.UtcNow - kv.Value.SeenAt).TotalMinutes > 5).Select(kv => kv.Key).ToList())
+                {
+                    _idempotencyCache.TryRemove(oldKey, out _);
+                }
+            }
+        }
+
+        var replyStatus = isV2 && execResult.Status == "success" ? "ok" : execResult.Status;
         try
         {
             await SendJsonAsync(ws, new
             {
-                v = 1,
+                v = isV2 ? 2 : 1,
                 type = "result",
                 id,
-                status = execResult.Status,
-                output = execResult.Output
+                status = replyStatus,
+                error_code = execResult.ErrorCode,
+                result = execResult.Output,
+                output = execResult.Output,
+                artifacts = execResult.Artifacts ?? []
             }, ct);
         }
         catch
@@ -358,7 +483,7 @@ public sealed class DeviceWebSocketAgent : IDisposable
             CommandId = id,
             Action = action,
             ParamsSummary = paramsEl.ToString(),
-            Status = execResult.Status,
+            Status = replyStatus,
             Message = summaryMsg,
             LatencyMs = sw.ElapsedMilliseconds
         };
@@ -404,6 +529,12 @@ public sealed class DeviceWebSocketAgent : IDisposable
 
     public void Dispose()
     {
+        try
+        {
+            NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;
+            NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        }
+        catch { }
         Stop();
         _runCts?.Dispose();
         _sendLock.Dispose();

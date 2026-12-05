@@ -27,6 +27,10 @@ public interface IAivaApiClient
     Task<ApiCallResult<List<DeviceDto>>> GetDevicesAsync(CancellationToken ct = default);
     Task<ApiCallResult<DeviceDto>> RenameDeviceAsync(string deviceId, string newName, CancellationToken ct = default);
     Task<ApiCallResult<ApiStatusMessage>> DeleteDeviceAsync(string deviceId, CancellationToken ct = default);
+    Task<ApiCallResult<ApiStatusMessage>> ApproveDeviceAsync(string deviceId, CancellationToken ct = default);
+    Task<ApiCallResult<ApiStatusMessage>> DenyDeviceAsync(string deviceId, CancellationToken ct = default);
+    Task<ApiCallResult<List<DeviceApprovalDto>>> GetPendingApprovalsAsync(CancellationToken ct = default);
+    Task<ApiCallResult<ArtifactDto>> UploadArtifactAsync(byte[] data, string filename, string mimeType, CancellationToken ct = default);
     Task<ApiCallResult<List<AuditLogEntry>>> GetAuditLogsAsync(int limit = 50, CancellationToken ct = default);
     Task<ApiCallResult<ReleaseManifest>> GetLatestReleasesAsync(CancellationToken ct = default);
     Task<ApiCallResult<List<HistoryItemDto>>> GetHistoryAsync(CancellationToken ct = default);
@@ -99,7 +103,18 @@ public sealed partial class AivaApiClient : IAivaApiClient
         SendJsonAsync<AuthMeResponse>(HttpMethod.Get, "/api/auth/me", body: null, authorize: true, ct, allowDeviceTokenFallback: true);
 
     public Task<ApiCallResult<RegisterDeviceResponse>> RegisterDeviceAsync(string name, string appVersion, CancellationToken ct = default) =>
-        SendJsonAsync<RegisterDeviceResponse>(HttpMethod.Post, "/api/devices/register", new { name, platform = "windows", app_version = appVersion }, authorize: true, ct);
+        SendJsonAsync<RegisterDeviceResponse>(
+            HttpMethod.Post,
+            "/api/devices/register",
+            new
+            {
+                name,
+                platform = "windows",
+                app_version = appVersion,
+                capabilities = WindowsToolCatalog.GetAllTools()
+            },
+            authorize: true,
+            ct);
 
     public async Task<ApiCallResult<List<DeviceDto>>> GetDevicesAsync(CancellationToken ct = default)
     {
@@ -121,6 +136,69 @@ public sealed partial class AivaApiClient : IAivaApiClient
 
     public Task<ApiCallResult<ApiStatusMessage>> DeleteDeviceAsync(string deviceId, CancellationToken ct = default) =>
         SendJsonAsync<ApiStatusMessage>(HttpMethod.Delete, $"/api/devices/{Uri.EscapeDataString(deviceId)}", null, authorize: true, ct);
+
+    public Task<ApiCallResult<ApiStatusMessage>> ApproveDeviceAsync(string deviceId, CancellationToken ct = default) =>
+        SendJsonAsync<ApiStatusMessage>(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(deviceId)}/approve", new { }, authorize: true, ct);
+
+    public Task<ApiCallResult<ApiStatusMessage>> DenyDeviceAsync(string deviceId, CancellationToken ct = default) =>
+        SendJsonAsync<ApiStatusMessage>(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(deviceId)}/deny", new { }, authorize: true, ct);
+
+    public async Task<ApiCallResult<List<DeviceApprovalDto>>> GetPendingApprovalsAsync(CancellationToken ct = default)
+    {
+        var raw = await SendJsonAsync<JsonElement>(HttpMethod.Get, "/api/devices/approvals", null, authorize: true, ct);
+        if (!raw.Ok) return new(false, raw.StatusCode, null, raw.ErrorCode, raw.ErrorMessage, raw.GateState);
+        var list = raw.Data.TryGetProperty("approvals", out var arr)
+            ? JsonSerializer.Deserialize<List<DeviceApprovalDto>>(arr.GetRawText(), JsonOpts) ?? []
+            : [];
+        return new(true, raw.StatusCode, list, "", "");
+    }
+
+    public async Task<ApiCallResult<ArtifactDto>> UploadArtifactAsync(byte[] data, string filename, string mimeType, CancellationToken ct = default)
+    {
+        var ticketRes = await SendJsonAsync<ArtifactUploadTicketDto>(
+            HttpMethod.Post,
+            "/api/artifacts/upload-url",
+            new
+            {
+                filename,
+                mime_type = mimeType,
+                device_id = _configStore.Load().DeviceId
+            },
+            authorize: true,
+            ct,
+            allowDeviceTokenFallback: true);
+        if (!ticketRes.Ok || ticketRes.Data == null || string.IsNullOrWhiteSpace(ticketRes.Data.UploadPath))
+        {
+            return new(false, ticketRes.StatusCode, null, ticketRes.ErrorCode, ticketRes.ErrorMessage, ticketRes.GateState);
+        }
+
+        var uploadUrl = BaseUrl + (ticketRes.Data.UploadPath.StartsWith('/') ? ticketRes.Data.UploadPath : "/" + ticketRes.Data.UploadPath);
+        using var req = new HttpRequestMessage(HttpMethod.Put, uploadUrl);
+        req.Content = new ByteArrayContent(data);
+        req.Content.Headers.ContentType = new MediaTypeHeaderValue(mimeType);
+        try
+        {
+            using var resp = await _http.SendAsync(req, ct);
+            var rawBody = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var (errCode, errMsg, gateState) = ParseErrorBody(rawBody, resp.StatusCode);
+                return new(false, resp.StatusCode, null, errCode, errMsg, gateState);
+            }
+            using var doc = JsonDocument.Parse(rawBody);
+            if (doc.RootElement.TryGetProperty("artifact", out var artEl))
+            {
+                var dto = JsonSerializer.Deserialize<ArtifactDto>(artEl.GetRawText(), JsonOpts);
+                return new(true, resp.StatusCode, dto, "", "");
+            }
+            return new(false, resp.StatusCode, null, "invalid_response", "Missing artifact metadata.");
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return new(false, HttpStatusCode.ServiceUnavailable, null, "network_error", $"Artifact upload failed: {ex.Message}");
+        }
+    }
 
     public async Task<ApiCallResult<List<AuditLogEntry>>> GetAuditLogsAsync(int limit = 50, CancellationToken ct = default)
     {

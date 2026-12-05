@@ -146,6 +146,14 @@ public sealed class AuthSessionService
             if (devRes.Ok && devRes.Data?.Device != null && !string.IsNullOrWhiteSpace(devRes.Data.DeviceToken))
             {
                 secrets.DeviceToken = devRes.Data.DeviceToken;
+                if (devRes.Data.Tokens is { AccessToken.Length: > 0 })
+                {
+                    secrets.AccessToken = devRes.Data.Tokens.AccessToken;
+                    if (!string.IsNullOrWhiteSpace(devRes.Data.Tokens.RefreshToken))
+                    {
+                        secrets.RefreshToken = devRes.Data.Tokens.RefreshToken;
+                    }
+                }
                 _tokens.Save(secrets);
                 cfg.DeviceId = devRes.Data.Device.Id;
                 cfg.DeviceName = devRes.Data.Device.Name;

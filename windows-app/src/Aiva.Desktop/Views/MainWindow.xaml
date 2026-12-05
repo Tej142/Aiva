@@ -156,8 +156,46 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Drag Region (Strictly spacer so buttons remain clickable) -->
-                <Border x:Name="TitleBarDragRegion" Grid.Column="0" Background="Transparent" />
+                <!-- Drag Region + Active Remote Control Indicator -->
+                <Grid Grid.Column="0">
+                    <Border x:Name="TitleBarDragRegion" Background="Transparent" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <Border
+                            x:Name="RemoteControlBanner"
+                            Visibility="Collapsed"
+                            Background="{ThemeResource CoralSoftSurfaceBrush}"
+                            BorderBrush="{ThemeResource SunCoralBrush}"
+                            BorderThickness="1"
+                            CornerRadius="14"
+                            Padding="12,5">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Ellipse Width="7" Height="7" Fill="{ThemeResource SunCoralBrush}" VerticalAlignment="Center" />
+                                <TextBlock
+                                    x:Name="RemoteControlBannerText"
+                                    Text="AIVA is controlling this PC"
+                                    FontFamily="{StaticResource AivaSansFont}"
+                                    FontSize="12"
+                                    FontWeight="SemiBold"
+                                    Foreground="{ThemeResource CoralSoftForegroundBrush}" />
+                            </StackPanel>
+                        </Border>
+                        <Border
+                            x:Name="ControlPausedBanner"
+                            Visibility="Collapsed"
+                            Background="{ThemeResource CardSubtleBrush}"
+                            BorderBrush="{ThemeResource StrongBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="14"
+                            Padding="10,5">
+                            <TextBlock
+                                Text="Remote Control Paused"
+                                FontFamily="{StaticResource AivaSansFont}"
+                                FontSize="12"
+                                FontWeight="Medium"
+                                Foreground="{ThemeResource TextSecondaryBrush}" />
+                        </Border>
+                    </StackPanel>
+                </Grid>
 
                 <!-- Top-Right Action Strip -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
