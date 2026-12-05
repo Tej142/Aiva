@@ -69,6 +69,22 @@ class TestPublicDownloadSite(unittest.TestCase):
                 digest.update(chunk)
         expected_sha256 = digest.hexdigest()
 
+        apk_path = next(
+            (p for p in (
+                os.path.join(self.root, "storage", "downloads", "AIVA-Android.apk"),
+                os.path.join(self.root, "storage", "downloads", "AIVA.apk"),
+            ) if os.path.isfile(p)),
+            None,
+        )
+        apk_expected_size = os.path.getsize(apk_path) if apk_path else None
+        apk_expected_sha = None
+        if apk_path:
+            apk_digest = hashlib.sha256()
+            with open(apk_path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    apk_digest.update(chunk)
+            apk_expected_sha = apk_digest.hexdigest()
+
         for endpoint in ("/api/releases/latest", "/latest.json", "/releases.json"):
             resp = self.client.get(endpoint)
             self.assertEqual(resp.status_code, 200)
@@ -79,7 +95,13 @@ class TestPublicDownloadSite(unittest.TestCase):
             self.assertEqual(win["url"], "/downloads/AIVA-Setup.exe")
             self.assertEqual(win["size_bytes"], expected_size)
             self.assertEqual(win["sha256"], expected_sha256)
-            self.assertIsNone(android["url"])
+            if apk_path:
+                apk_name = os.path.basename(apk_path)
+                self.assertEqual(android["url"], f"/downloads/{apk_name}")
+                self.assertEqual(android["size_bytes"], apk_expected_size)
+                self.assertEqual(android["sha256"], apk_expected_sha)
+            else:
+                self.assertIsNone(android["url"])
 
     def test_dynamic_release_fallback_when_latest_json_missing(self):
         with tempfile.TemporaryDirectory() as tmpdir:
