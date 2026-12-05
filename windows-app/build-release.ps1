@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "2.0",
     [switch]$SkipTests
 )
 
@@ -36,17 +36,23 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
 }
 
-Write-Host "[2/3] Publishing self-contained WinUI 3 app (v$Version)..." -ForegroundColor Cyan
+$VerParts = @($Version.Split('.') | Where-Object { $_ -ne "" })
+while ($VerParts.Count -lt 4) { $VerParts += "0" }
+$FourPartVersion = ($VerParts[0..3]) -join "."
+$ThreePartVersion = ($VerParts[0..2]) -join "."
+$ShortDisplayVersion = if ([int]$VerParts[2] -gt 0) { $ThreePartVersion } else { "$($VerParts[0]).$($VerParts[1])" }
+
+Write-Host "[2/3] Publishing self-contained WinUI 3 app (AIVA $ShortDisplayVersion)..." -ForegroundColor Cyan
 if (Test-Path $PublishDir) { Remove-Item $PublishDir -Recurse -Force }
-& $DotnetExe publish $DesktopProj -c Release -r win-x64 -p:Platform=x64 -p:Version=$Version -p:AssemblyVersion="$Version.0" -p:FileVersion="$Version.0" --self-contained true
+& $DotnetExe publish $DesktopProj -c Release -r win-x64 -p:Platform=x64 -p:Version=$ThreePartVersion -p:AssemblyVersion=$FourPartVersion -p:FileVersion=$FourPartVersion -p:AssemblyTitle="AIVA $ShortDisplayVersion" --self-contained true
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
 
 Write-Host "[3/3] Packaging AIVA-Setup.exe with Inno Setup..." -ForegroundColor Cyan
-& $IsccExe "/DAppVersion=$Version" "/DPublishDir=$PublishDir" $IssPath
+& $IsccExe "/DAppVersion=$ShortDisplayVersion" "/DPublishDir=$PublishDir" $IssPath
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
 
 $OutExe = Join-Path $WinAppDir "dist\AIVA-Setup.exe"
 Write-Host ""
 Write-Host "Build complete: $OutExe" -ForegroundColor Green
 Write-Host "Publish to your website release manifest with:"
-Write-Host "  python `"$RepoRoot\scripts\release.py`" --platform windows --file `"$OutExe`" --version $Version --filename AIVA-Setup.exe"
+Write-Host "  python `"$RepoRoot\scripts\release.py`" --platform windows --file `"$OutExe`" --version $ShortDisplayVersion --filename AIVA-Setup.exe"

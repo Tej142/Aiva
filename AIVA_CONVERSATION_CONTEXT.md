@@ -1,85 +1,72 @@
 # 🧠 AIVA System State & Conversation Continuity Guide
 
-This document preserves the complete technical state, architectural decisions, completed milestones, and active roadmap of the **AIVA (Artificial Intelligence Virtual Assistant)** project. Any AI assistant or developer picking up this codebase can resume work seamlessly without context loss.
+> **Last Updated:** 2026-12-05  
+> **Live Cloud Domain:** `https://aivaserve.duckdns.org` (Oracle Cloud VM `opc@140.245.254.83`, Oracle Linux 9.8)  
+> **Primary Desktop Client:** `AIVA 2.0` (`windows-app/`, native C# / `.NET 8` + WinUI 3)
+
+This document preserves the current architecture, deployed production state, recent milestones, and active next steps for **AIVA (Artificial Intelligence Virtual Assistant)** so any developer or AI assistant can resume work immediately without context loss.
+
+For the full technical specification, see [`docs/AIVA_SYSTEM_CONTEXT.md`](file:///d:/aiva/docs/AIVA_SYSTEM_CONTEXT.md).
 
 ---
 
-## 📌 1. Project Overview & Architecture
-AIVA is an autonomous, multi-agent AI assistant designed for desktop automation, continuous voice conversation (via Amazon Echo Dot 3rd Gen), and sub-millisecond task execution.
+## 📌 1. Current Architecture Overview
 
-### Core Architecture Components:
-- **Runtime Kernel** ([core/runtime/kernel.py](file:///d:/aiva/core/runtime/kernel.py)): Manages the event bus, capability registry, agent manager, task queue, and scheduler.
-- **Workflow & Planner Agent** ([core/agents/planner_agent.py](file:///d:/aiva/core/agents/planner_agent.py), [services/mistral_service.py](file:///d:/aiva/services/mistral_service.py)): Generates directed acyclic graph (DAG) workflows using Mistral, with instant Gemini and Groq fallbacks.
-- **Task Pattern Learning Engine** ([services/task_pattern_service.py](file:///d:/aiva/services/task_pattern_service.py), [core/observation/workflow_observer.py](file:///d:/aiva/core/observation/workflow_observer.py)): Automatically observes successful workflows, generalizes variable slots (`{contact}`, `{message}`, `{query}`), and stores patterns in [memory/task_patterns.json](file:///d:/aiva/memory/task_patterns.json) for **`< 1ms` instant execution without LLM roundtrips**.
-- **Universal UI Controller** ([tools/ui_controller.py](file:///d:/aiva/tools/ui_controller.py)): Generalized automation primitives (`focus_window`, `type_text`, `press_key`, `hotkey`, `async_wait`).
-- **Server & Alexa Gateway** ([aiva_server.py](file:///d:/aiva/aiva_server.py)): Flask HTTP/REST + Alexa Skills Kit (ASK) webhook handling continuous conversation mode.
+AIVA operates as a **Hybrid Cloud + Native Desktop** system:
 
----
-
-## ✅ 2. Completed Milestones & Solved Problems
-
-### A. Amazon Echo Dot (3rd Gen) Continuous Conversation
-- Implemented ASK request handling in `aiva_server.py` (`LaunchRequest`, `IntentRequest`, `AivaPromptIntent`).
-- Configured continuous multi-turn session mode (`shouldEndSession: false`).
-- Utterances map `"aiva"` phonetically (*"Eye-Vah"*).
-- Setup guide documented in [HOW_TO_CONNECT_ALEXA.md](file:///d:/aiva/HOW_TO_CONNECT_ALEXA.md).
-
-### B. Chrome Stealth & Anti-Bot Detection
-- **Problem**: Opening Chrome via Selenium caused "Chrome is being controlled by automated test software" banners and Google reCAPTCHA bot blocks.
-- **Solution**:
-  - Configured native Windows OS browser dispatching (`os.startfile(url)`) in [services/browser_service.py](file:///d:/aiva/services/browser_service.py) and [tools/browser_tool.py](file:///d:/aiva/tools/browser_tool.py).
-  - Added anti-automation flags (`--disable-blink-features=AutomationControlled`, `excludeSwitches: ["enable-automation"]`, and CDP `navigator.webdriver` removal).
-  - Replaced isolated debug directory with the user's primary Chrome profile.
-
-### C. Smart Browser Tab Deduplication
-- **Problem**: Issuing repeat commands for WhatsApp/YouTube created dozens of duplicate tabs.
-- **Solution**: `open_url` now checks if an existing window/tab (e.g. `WhatsApp`, `YouTube`, `Gmail`) is already open. If open, it activates the existing tab; if not, it opens a single new tab.
-
-### D. Universal UI & Keyboard Automation
-- **Problem**: Hardcoding custom tools for every specific app/website is unmaintainable.
-- **Solution**: Built 5 generalized primitives in [tools/ui_controller.py](file:///d:/aiva/tools/ui_controller.py):
-  1. `focus_window(title)`: Restores & activates the target app window via Win32 API.
-  2. `type_text(text)`: Instant (<5ms), multilingual, emoji-safe clipboard typing (`Ctrl+V`).
-  3. `press_key(key)`: Dispatches keypresses (`enter`, `esc`, `down`, `tab`, etc.).
-  4. `hotkey(keys)`: Dispatches held-modifier keyboard shortcuts (`ctrl+alt+/`, `alt+tab`).
-  5. `async_wait(seconds)`: Non-blocking asynchronous delay for page/app loading.
-
-### E. WhatsApp & Chat Messaging Automation
-- **Fixed In-Chat Search Bug**: Added `Escape` (count: 2) to exit any active in-chat search and reset to global search.
-- **Fixed Contact Selection**: Added `Down` arrow key to highlight the top matched contact/group before pressing `Enter`.
-- **Calibrated Timings**: 7.0s initial WhatsApp Web connection wait, 2.0s search filter wait, 2.0s chat composer focus wait.
+- **Cloud Backend (`aiva_server.py`, Oracle Cloud VM `aiva.service`):**
+  - Headless Python `3.11` Flask + WebSocket (`/ws/device`, `/ws/hud`) micro-kernel ([`core/runtime/kernel.py`](file:///d:/aiva/core/runtime/kernel.py)) backed by per-user isolated SQLite (`storage/aiva.db`, WAL mode).
+  - **Agent Core (`core/agent/`, `AIVA_AGENT_CORE=1`):** Sub-10 ms `TieredRouter` (`T0`/`T1`/`T2`), `AgentOrchestrator` (`MAX_STEPS = 6`), `LLMGateway` (Groq / Gemini / Mistral key pools with automatic fallback), Risk Policy (`core/agent/policy.py`), and **26 typed tools** ([`core/agent/tools/builtin.py`](file:///d:/aiva/core/agent/tools/builtin.py)).
+  - **Unified Memory Engine (`core/memory/`):** Single per-`user_id` facade (`MemoryEngine`) with FTS5, Gemini embeddings (`300 ms` timeout), semantic consolidation, quiet-hours reminders (`30s` tick loop), and `<identity authoritative="true">` name pinning.
+  - **Discovery Mode (`core/discovery/` + `deploy/searxng/`):** Autonomous idle internet research behind loopback SearXNG (`http://127.0.0.1:8888`, Docker `aiva-searxng`), Wikipedia, HN Algolia, StackExchange, GitHub Search, and RSS feeds. Enforces SSRF guards, `robots.txt`, `trafilatura` extraction, strict LLM JSON schema validation, prompt-injection filters, approval gating for behavioral guidelines, and per-user FTS5 retrieval (`<= 5` items, `<= 600` tokens, `50 ms` budget).
+  - **WhatsApp Subsystem (`services/whatsapp-bridge/`, `aiva-whatsapp.service`):** Dedicated Node.js Baileys bridge on `127.0.0.1:3001`, Entry A/B credential verification gate, FTS5-indexed private archival (`whatsapp_messages`), and untrusted fencing (`<whatsapp_message untrusted="true">`).
+- **Native Windows Desktop Client (`windows-app/`, `AIVA 2.0`):**
+  - Built in C# / `.NET 8` + WinUI 3 (`Windows App SDK 1.6`, `CommunityToolkit.Mvvm`, `NAudio`, Windows SAPI `System.Speech`, DPAPI credential store).
+  - Speaks `/api/*`, `/discovery/*`, `/api/chat/stream` (SSE + sentence-chunked Edge TTS), `/ws/device`, and `/ws/hud` ([`docs/NATIVE_PROTOCOL.md`](file:///d:/aiva/docs/NATIVE_PROTOCOL.md)).
+  - Japanese-Minimal design system (`ThemeTokens.xaml`): Warm Cream/Rose Light default + Deep Plum-Charcoal Dark mode, split-aligned chat bubbles (`ChatView.xaml`), and dedicated `DiscoveryView.xaml`.
+  - Legacy Electron wrapper (`windows-agent/`) is retired and kept only for historical protocol reference.
+- **Public Download Site (`site/`, `scripts/release.py`):**
+  - Served at `https://aivaserve.duckdns.org/`, reading dynamic Windows release metadata (`storage/downloads/latest.json`) via `/api/releases/latest`.
 
 ---
 
-## 📂 3. Key Files & Reference Paths
+## ✅ 2. Recent Completed Milestones (Up to `AIVA 2.0`, 2026-12-05)
 
-| Component | Path | Description |
-| :--- | :--- | :--- |
-| **Server** | [aiva_server.py](file:///d:/aiva/aiva_server.py) | Alexa + REST API endpoint |
-| **CLI Runtime** | [main.py](file:///d:/aiva/main.py) | Interactive desktop terminal runtime |
-| **Kernel** | [core/runtime/kernel.py](file:///d:/aiva/core/runtime/kernel.py) | Central capability & event registry |
-| **Planner Prompt** | [services/mistral_service.py](file:///d:/aiva/services/mistral_service.py) | LLM Planner grammar & examples |
-| **UI Controller** | [tools/ui_controller.py](file:///d:/aiva/tools/ui_controller.py) | Keyboard, hotkey, and window focus engine |
-| **Task Patterns** | [memory/task_patterns.json](file:///d:/aiva/memory/task_patterns.json) | Persistent learned workflow memory |
-| **App Config** | [config/windows_apps.json](file:///d:/aiva/config/windows_apps.json) | Windows application path mappings |
-| **Secrets** | `config/secrets.json` | API keys for Mistral, Gemini, Groq, Tavily |
-| **Alexa Model** | [alexa_skill_model.json](file:///d:/aiva/alexa_skill_model.json) | Amazon ASK Interaction Model schema |
-| **Oracle Setup** | [ORACLE_CLOUD_SETUP.md](file:///d:/aiva/ORACLE_CLOUD_SETUP.md) | Dedicated Always Free VM setup guide |
+1. **Discovery Mode Implemented & Deployed Live (`core/discovery/`, `deploy/searxng/`, `DiscoveryView.xaml`):**
+   - Deployed 26 backend/Discovery files to Oracle VM (`140.245.254.83`), installed `trafilatura 2.4.0` & `feedparser 6.0.14`, installed Docker CE & started loopback SearXNG (`127.0.0.1:8888->8080/tcp`).
+   - Verified `16/16` tests passing in [`tests/test_discovery_mode.py`](file:///d:/aiva/tests/test_discovery_mode.py) (both on VM and locally) and `40/40` in `Aiva.Core.Tests`.
+   - Live Oracle VM DB verified with `17` completed runs, `249` saved notes (`162` approved, `87` pending), and active `discovery_search_notes` tool lookups (`5.4 ms`). See [`discovery mode outcomes.md`](file:///d:/aiva/discovery%20mode%20outcomes.md).
+2. **`AIVA 2.0` Desktop Release Built & Published:**
+   - Fixed chat UI alignment and removed raw `{}` tool-call artifacts; right-aligned user bubbles and left-aligned AIVA response bubbles inside the centered `880px` column (`ChatView.xaml`).
+   - Added native Discovery management tab (`NavDiscovery` -> `DiscoveryView.xaml`) to toggle Discovery Mode, trigger manual runs, review/approve/reject/pin notes, manage topics, and inspect run history.
+   - Packaged [`AIVA-Setup.exe`](file:///d:/aiva/windows-app/dist/AIVA-Setup.exe) (`46,773,019` bytes / `44.6 MB`, SHA-256 `ef91e70119cac43c1427cbef17a6af3336fff9ed8e5c162137b03248916bfaf4`) and published via `scripts/release.py` to Oracle Cloud and local `Downloads`.
+3. **Early Legacy Milestones Preserved:**
+   - Alexa Skills Kit continuous conversation (`HOW_TO_CONNECT_ALEXA.md`), Chrome anti-bot stealth & tab deduplication, Win32 UI primitives (`tools/ui_controller.py`), and WhatsApp Web automation remain intact in the codebase.
 
 ---
 
-## 🚀 4. Current State & Next Steps for Future Convos
+## ⚠️ 3. Active Findings & Immediate Next Steps
 
-### 1. Cloud Deployment Options:
-- **Oracle Cloud (Always Free, 4 Cores / 24 GB RAM)**: Setup guide in [ORACLE_CLOUD_SETUP.md](file:///d:/aiva/ORACLE_CLOUD_SETUP.md). Requires enabling international e-commerce in banking app if debit card was declined.
-- **Card-Free Cloud (Render / Cloudflare Tunnel)**: Can be deployed on Render.com or via a free Cloudflare Tunnel directly on the PC without entering any bank card details.
+1. **Fix Automatic Discovery Retrieval `> 50 ms` Timeout (`core/discovery/retriever.py`):**
+   - **Live audit finding (2026-12-04):** While explicit `discovery_search_notes` tool calls succeed in `~5.4 ms`, automatic `<reference_notes>` injection in `AgentOrchestrator._build_system_prompt()` skipped `4/4` live turns (`[DiscoveryRetrieve] Skipped after vector rerank (94.5–97.2ms > 50.0ms)`) because `_vector_rerank` called remote `EmbeddingProvider.get_embedding_sync` when the query wasn't cached (~700–1000 ms HTTPS roundtrip on VM).
+   - **Fix:** Switch `_vector_rerank` to cache-only SQLite lookup (`store.get_cached_embedding`) and keep FTS5 candidates (`3–13 ms`) as fallback if optional vector rerank exceeds its sub-budget, then redeploy `core/discovery/retriever.py` to Oracle VM.
+2. **Optional Noise Cleanup (`core/discovery/worker.py`):**
+   - Once the daily quota is hit, `DiscoveryScheduler` logs a `skipped_budget` row to `discovery_runs` every tick; consider rate-limiting or coalescing repeated `skipped_budget` rows per UTC day.
 
-### 2. Running AIVA:
-- **Interactive Terminal**: `py main.py`
-- **Alexa & REST Background Server**: `python aiva_server.py`
+---
+
+## 📂 4. Key Reference Documents & Commands
+
+- **Master System Context (LLM Ingestion):** [`docs/AIVA_SYSTEM_CONTEXT.md`](file:///d:/aiva/docs/AIVA_SYSTEM_CONTEXT.md)
+- **Current App & Release Status:** [`docs/CURRENT_APP_STATUS.md`](file:///d:/aiva/docs/CURRENT_APP_STATUS.md)
+- **Discovery Mode Spec & API Contract:** [`docs/DISCOVERY_MODE.md`](file:///d:/aiva/docs/DISCOVERY_MODE.md)
+- **Native Windows Protocol Spec:** [`docs/NATIVE_PROTOCOL.md`](file:///d:/aiva/docs/NATIVE_PROTOCOL.md)
+- **Agent Architecture (Tiers, Tools, Policy):** [`docs/AGENT_ARCHITECTURE.md`](file:///d:/aiva/docs/AGENT_ARCHITECTURE.md)
+- **Build Windows Installer:** `powershell -ExecutionPolicy Bypass -File .\windows-app\build-release.ps1 -Version "2.0"`
+- **Publish Release to Website:** `python scripts/release.py --platform windows --file windows-app/dist/AIVA-Setup.exe --version 2.0 --filename AIVA-Setup.exe`
+- **Discovery Dry-Run CLI:** `python -m core.discovery.cli --dry-run --topic "voice assistant conversation design" --max-pages 3`
 
 ---
 
 ## 💡 Prompt for Future AI Conversations:
-When starting a new conversation, the user or assistant can refer to this file:
-> *"Please read [AIVA_CONVERSATION_CONTEXT.md](file:///d:/aiva/AIVA_CONVERSATION_CONTEXT.md) to understand the full system state, recent bug fixes, and active roadmap, and continue assisting from where we left off."*
+> *"Please read [`docs/AIVA_SYSTEM_CONTEXT.md`](file:///d:/aiva/docs/AIVA_SYSTEM_CONTEXT.md) and [`AIVA_CONVERSATION_CONTEXT.md`](file:///d:/aiva/AIVA_CONVERSATION_CONTEXT.md) to load the full AIVA 2.0 system architecture, Discovery Mode pipeline, recent verification findings, and active next steps before making changes."*

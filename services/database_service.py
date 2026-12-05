@@ -56,6 +56,11 @@ class DatabaseService:
             mem_store.remediate_identity_memories()
         except Exception as e:
             logger.warning(f"MemoryStore schema/migration warning: {e}")
+        try:
+            from core.discovery.store import DiscoveryStore
+            DiscoveryStore(self).ensure_schema()
+        except Exception as e:
+            logger.warning(f"DiscoveryStore schema warning: {e}")
         logger.info(f"Database initialized at: {self.db_path}")
 
     def get_connection(self) -> sqlite3.Connection:

@@ -223,6 +223,8 @@ class AgentOrchestrator:
         router: Optional[TieredRouter] = None,
         smart_router: Optional[SmartModelRouter] = None,
         device_channel: Any = None,
+        discovery_retriever: Any = None,
+        discovery_scheduler: Any = None,
     ):
         self.registry = registry
         self.llm_gateway = llm_gateway
@@ -232,6 +234,22 @@ class AgentOrchestrator:
         self.router = router or TieredRouter()
         self.smart_router = smart_router or SmartModelRouter()
         self.device_channel = device_channel
+        self.discovery_scheduler = discovery_scheduler
+        if discovery_retriever is not None:
+            self.discovery_retriever = discovery_retriever
+        elif memory_engine is not None and getattr(memory_engine, "db", None) is not None:
+            try:
+                from core.discovery.retriever import DiscoveryRetriever
+                from core.discovery.store import DiscoveryStore
+
+                self.discovery_retriever = DiscoveryRetriever(
+                    DiscoveryStore(memory_engine.db),
+                    embedding_provider=getattr(memory_engine, "embeddings", None),
+                )
+            except Exception:
+                self.discovery_retriever = None
+        else:
+            self.discovery_retriever = None
         # Strict per-(user_id, session_id) confirmation slots so users never collide
         self._pending_confirmations: Dict[Tuple[str, str], Dict[str, Any]] = {}
         # Voice follow-up details cache (Phase 7: short voice, full detail on screen)
@@ -322,8 +340,11 @@ class AgentOrchestrator:
         user_input: str,
         tier: int = 1,
         include_memory: bool = True,
+        include_discovery: bool = True,
         entities: Optional[List[str]] = None,
         perception: Optional[Dict[str, Any]] = None,
+        understand_dec: Optional[UnderstandDecision] = None,
+        route_dec: Optional[Any] = None,
     ) -> str:
         raw_name = (
             self.memory_engine.get_user_display_name(user_id)
@@ -394,6 +415,22 @@ class AgentOrchestrator:
         examples_raw = get_examples_content()
         examples_block = f"\nFew-Shot Examples:\n{examples_raw}" if examples_raw else ""
 
+        ref_notes_ctx = ""
+        if include_discovery and self.discovery_retriever and user_id:
+            try:
+                from core.discovery.retriever import is_simple_device_command
+
+                if not is_simple_device_command(
+                    user_input,
+                    understand_dec=understand_dec,
+                    route_dec=route_dec,
+                ):
+                    ref_notes_ctx, _disc_meta = self.discovery_retriever.retrieve_block(user_id, user_input)
+            except Exception:
+                ref_notes_ctx = ""
+
+        combined_mem_ctx = "\n\n".join(part for part in (mem_ctx, ref_notes_ctx) if part)
+
         template = get_tier2_prompt_template() if tier >= 2 else get_tier1_prompt_template()
         if not template:
             template = (
@@ -408,7 +445,7 @@ class AgentOrchestrator:
         return template.format(
             identity_block=identity_block + percep_line,
             channel=channel,
-            mem_ctx=mem_ctx,
+            mem_ctx=combined_mem_ctx,
             hints_block=hints_block,
             examples_block=examples_block,
         ).strip()
@@ -464,6 +501,34 @@ class AgentOrchestrator:
         on_event: Optional[Callable[[Dict[str, Any]], Any]] = None,
     ) -> Dict[str, Any]:
         """Run one full user turn through confirmation check, tiered routing, and agent loop."""
+        sched = getattr(self, "discovery_scheduler", None)
+        if sched is not None:
+            sched.begin_interactive_turn()
+        try:
+            return await self._handle_turn_inner(
+                user_input,
+                user_id=user_id,
+                channel=channel,
+                session_id=session_id,
+                turn_origin=turn_origin,
+                device_name=device_name,
+                on_event=on_event,
+            )
+        finally:
+            if sched is not None:
+                sched.end_interactive_turn()
+
+    async def _handle_turn_inner(
+        self,
+        user_input: str,
+        *,
+        user_id: Optional[str],
+        channel: str = "hud",
+        session_id: str = "default",
+        turn_origin: str = "user_explicit",
+        device_name: Optional[str] = None,
+        on_event: Optional[Callable[[Dict[str, Any]], Any]] = None,
+    ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         raw_in = (user_input or "").strip()
         uid_key = str(user_id or "anonymous")
@@ -715,15 +780,18 @@ class AgentOrchestrator:
             current_tier = route_dec.tier
             needs_plan = current_tier >= 2
 
-        # Step 3 (RECALL): build system prompt, injecting memory only when needed
+        # Step 3 (RECALL): build system prompt, injecting memory & reference notes when needed
         sys_prompt = self._build_system_prompt(
             user_id=user_id,
             channel=channel,
             user_input=raw_in,
             tier=current_tier,
             include_memory=include_memory,
+            include_discovery=True,
             entities=understand_entities,
             perception=perception,
+            understand_dec=understand_dec,
+            route_dec=route_dec,
         )
         if understand_dec is not None and understand_dec.tools_needed:
             sys_prompt += (

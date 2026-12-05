@@ -83,6 +83,9 @@ class AIVAKernel:
         from services.device_channel import DeviceChannel
 
         self.db = db or DatabaseService()
+        self.discovery_store = None
+        self.discovery_pipeline = None
+        self.discovery_scheduler = None
         self.device_manager = device_manager or DeviceManager(self.db)
         self.device_channel = device_channel or DeviceChannel(self.db, self.device_manager)
         self.active_user_id = None
@@ -852,14 +855,42 @@ class AIVAKernel:
 
         self.input_handler.voice_service = self.voice_service
 
-        # Initialize Phase 1 Agent Core (always wired; routed via AIVA_AGENT_CORE flag)
+        # Initialize Phase 1 Agent Core & Discovery Mode background pipeline
         from core.agent.llm_gateway import LLMGateway
         from core.agent.orchestrator import AgentOrchestrator
         from core.agent.telemetry import TelemetryRecorder
         from core.agent.tools.builtin import register_builtin_tools
         from core.agent.tools.registry import ToolRegistry
+        from core.discovery.config import DiscoveryConfig
+        from core.discovery.retriever import DiscoveryRetriever
+        from core.discovery.store import DiscoveryStore
+        from core.discovery.worker import DiscoveryPipeline, DiscoveryScheduler
 
         self.telemetry = TelemetryRecorder(self.db)
+        self.llm_gateway = LLMGateway()
+        self.discovery_store = DiscoveryStore(self.db)
+        _emb_provider = getattr(self.memory_engine, "embeddings", None) if self.memory_engine else None
+        self.discovery_retriever = DiscoveryRetriever(
+            self.discovery_store,
+            embedding_provider=_emb_provider,
+            config=DiscoveryConfig.from_env(),
+        )
+        self.discovery_pipeline = DiscoveryPipeline(
+            self.discovery_store,
+            llm_gateway=self.llm_gateway,
+            config=self.discovery_retriever.config,
+            embedding_provider=_emb_provider,
+        )
+        self.discovery_scheduler = DiscoveryScheduler(
+            self.discovery_store,
+            self.discovery_pipeline,
+            config=self.discovery_pipeline.config,
+        )
+        try:
+            self.discovery_scheduler.start(asyncio.get_running_loop())
+        except RuntimeError:
+            pass
+
         self.tool_registry = ToolRegistry()
         register_builtin_tools(
             self.tool_registry,
@@ -869,14 +900,17 @@ class AIVAKernel:
             whatsapp_service=self.whatsapp_service,
             memory_engine=self.memory_engine,
             db=self.db,
+            discovery_store=self.discovery_store,
+            discovery_scheduler=self.discovery_scheduler,
         )
-        self.llm_gateway = LLMGateway()
         self.agent_orchestrator = AgentOrchestrator(
             registry=self.tool_registry,
             llm_gateway=self.llm_gateway,
             memory_engine=self.memory_engine,
             telemetry=self.telemetry,
             device_channel=getattr(self, "device_channel", None),
+            discovery_retriever=self.discovery_retriever,
+            discovery_scheduler=self.discovery_scheduler,
         )
         self.input_handler.agent_orchestrator = self.agent_orchestrator
 
@@ -1204,6 +1238,9 @@ class AIVAKernel:
 
 
         self.running = False
+
+        if getattr(self, "discovery_scheduler", None):
+            self.discovery_scheduler.stop()
 
         if hasattr(self, "memory_engine") and self.memory_engine:
             self.memory_engine.shutdown()

@@ -17,9 +17,11 @@ mistralai>=1.8.2            # Workflow planner + research summarizer (5-key pool
 google-genai>=1.60.0        # Intent classifier + Vision AI (5-key pool)
 
 # ----------------------------------
-# Web Search
+# Web Search & Discovery Mode
 # ----------------------------------
 tavily-python>=0.7.26       # Deep web research engine
+trafilatura>=1.12.0         # Main-content web page extraction for Discovery Mode
+feedparser>=6.0.11          # RSS/Atom parser for Discovery Mode (stdlib fallback built in)
 
 # ----------------------------------
 # Text-to-Speech & Speech-to-Text

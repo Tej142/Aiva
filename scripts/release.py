@@ -103,8 +103,10 @@ def publish_release(
 
     entry = dict(_DEFAULT_PLATFORMS[plat])
     entry.update(platforms.get(plat) or {})
+    clean_ver = version.strip()
     entry["platform"] = plat
-    entry["version"] = version.strip()
+    entry["name"] = f"AIVA {clean_ver} for Windows" if plat == "windows" else f"AIVA {clean_ver} for Android"
+    entry["version"] = clean_ver
     entry["filename"] = dest_name
     entry["url"] = f"/downloads/{dest_name}"
     entry["size_bytes"] = size_bytes

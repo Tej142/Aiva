@@ -5,20 +5,20 @@
       <stop offset="1" stop-color="#D47469" stop-opacity="0.72"/>
     </linearGradient>
     <linearGradient id="mtnGD" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#535D78"/>
-      <stop offset="0.55" stop-color="#30384D"/>
-      <stop offset="1" stop-color="#171C29"/>
+      <stop offset="0" stop-color="#6B5A6E"/>
+      <stop offset="0.55" stop-color="#3E3446"/>
+      <stop offset="1" stop-color="#1D1924"/>
     </linearGradient>
     <radialGradient id="mistGD" cx="50%" cy="50%" r="50%">
-      <stop offset="0" stop-color="#12151F" stop-opacity="0.92"/>
-      <stop offset="1" stop-color="#12151F" stop-opacity="0"/>
+      <stop offset="0" stop-color="#17141C" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="#17141C" stop-opacity="0"/>
     </radialGradient>
   </defs>
   <circle cx="400" cy="168" r="104" fill="url(#sunGD)"/>
   <path d="M60 340C200 320 320 230 366 150H434C480 230 600 320 740 340Z" fill="url(#mtnGD)"/>
-  <path fill="#E8ECF4" d="M366 150H434C443.2 166 455.4 182.4 470 198.6L448 190 432 214 416 188 400 224 384 188 368 214 352 190 330 198.6C344.6 182.4 356.8 166 366 150Z"/>
+  <path fill="#EFE6E2" d="M366 150H434C443.2 166 455.4 182.4 470 198.6L448 190 432 214 416 188 400 224 384 188 368 214 352 190 330 198.6C344.6 182.4 356.8 166 366 150Z"/>
   <ellipse cx="400" cy="346" rx="480" ry="62" fill="url(#mistGD)"/>
-  <path d="M600 360C630 330 700 326 760 360Z" fill="#2A3144"/>
+  <path d="M600 360C630 330 700 326 760 360Z" fill="#352C3C"/>
   <g fill="#DC7668">
     <path d="M654 296Q678 290 702 296L699 302H657Z"/>
     <rect x="662" y="302" width="4" height="36"/>

@@ -1,0 +1,104 @@
+<UserControl
+    x:Class="Aiva.Desktop.Views.ToolsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Grid Padding="40,20,40,36">
+            <StackPanel MaxWidth="1040" HorizontalAlignment="Stretch" Spacing="22">
+                <!-- Header -->
+                <StackPanel Spacing="3">
+                    <TextBlock Text="Tools" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="26" Foreground="{ThemeResource TextPrimaryBrush}" />
+                    <TextBlock Text="Quick actions AIVA can run for you." FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                </StackPanel>
+
+                <!-- 3x2 Tools Cards Grid -->
+                <Grid ColumnSpacing="16" RowSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Row 0 -->
+                    <Button Grid.Row="0" Grid.Column="0" Height="132" Style="{StaticResource InteractiveCardButtonStyle}" Padding="22,20" Click="ScreenshotTool_Click">
+                        <StackPanel Spacing="12">
+                            <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource CardSubtleBrush}" HorizontalAlignment="Left">
+                                <FontIcon Glyph="&#xE722;" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </Border>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="Screenshot" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Capture a device screen." FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Button>
+
+                    <Button Grid.Row="0" Grid.Column="1" Height="132" Style="{StaticResource InteractiveCardButtonStyle}" Padding="22,20" Click="ClipboardTool_Click">
+                        <StackPanel Spacing="12">
+                            <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource CardSubtleBrush}" HorizontalAlignment="Left">
+                                <FontIcon Glyph="&#xE77F;" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </Border>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="Clipboard" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Send text between devices." FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Button>
+
+                    <Button Grid.Row="0" Grid.Column="2" Height="132" Style="{StaticResource InteractiveCardButtonStyle}" Padding="22,20" Click="FilesTool_Click">
+                        <StackPanel Spacing="12">
+                            <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource CardSubtleBrush}" HorizontalAlignment="Left">
+                                <FontIcon Glyph="&#xE8E5;" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </Border>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="Files" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Browse and open files." FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Row 1 -->
+                    <Button Grid.Row="1" Grid.Column="0" Height="132" Style="{StaticResource InteractiveCardButtonStyle}" Padding="22,20" Click="WebSearchTool_Click">
+                        <StackPanel Spacing="12">
+                            <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource CardSubtleBrush}" HorizontalAlignment="Left">
+                                <FontIcon Glyph="&#xE774;" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </Border>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="Web search" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Look things up quickly." FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Button>
+
+                    <Button Grid.Row="1" Grid.Column="1" Height="132" Style="{StaticResource InteractiveCardButtonStyle}" Padding="22,20" Click="OpenAppTool_Click">
+                        <StackPanel Spacing="12">
+                            <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource CardSubtleBrush}" HorizontalAlignment="Left">
+                                <FontIcon Glyph="&#xE7F4;" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </Border>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="Open app" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Launch apps on your laptop." FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Button>
+
+                    <Button Grid.Row="1" Grid.Column="2" Height="132" Style="{StaticResource InteractiveCardButtonStyle}" Padding="22,20" Click="NotesTool_Click">
+                        <StackPanel Spacing="12">
+                            <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource CardSubtleBrush}" HorizontalAlignment="Left">
+                                <FontIcon Glyph="&#xE70B;" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </Border>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="Notes" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Save things for later." FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

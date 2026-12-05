@@ -1,11 +1,11 @@
-#define MyAppName "AIVA"
+#ifndef AppVersion
+  #define AppVersion "2.0"
+#endif
+
+#define MyAppName "AIVA " + AppVersion
 #define MyAppPublisher "AIVA"
 #define MyAppURL "https://aivaserve.duckdns.org"
 #define MyAppExeName "Aiva.Desktop.exe"
-
-#ifndef AppVersion
-  #define AppVersion "1.0.0"
-#endif
 
 #ifndef PublishDir
   #define PublishDir "..\src\Aiva.Desktop\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\publish"
@@ -20,7 +20,7 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
 DefaultDirName={localappdata}\Programs\AIVA
-DefaultGroupName=AIVA
+DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
 OutputBaseFilename=AIVA-Setup
@@ -46,8 +46,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\AIVA"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\AIVA"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,AIVA}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

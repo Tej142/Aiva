@@ -2,6 +2,8 @@ using System.Diagnostics;
 using Aiva.Core.Models;
 using Aiva.Core.Security;
 using Aiva.Core.Services;
+using Aiva.Desktop.Helpers;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -17,13 +19,24 @@ public sealed partial class SettingsView : UserControl
     private MemorySettingsDto _memSettings = new();
     private string _waMeUrl = "";
     private bool _suppressEvents;
+    private ThemePreference _activeTheme = ThemePreference.Light;
+    private List<WhatsAppContactDto> _lastContacts = [];
+    private List<MemoryItemDto> _lastMemories = [];
 
     public event EventHandler<ThemePreference>? ThemeChangedRequested;
     public event EventHandler<bool>? WakeWordToggled;
+    public event EventHandler<bool>? VoiceRepliesToggled;
 
     public SettingsView()
     {
         InitializeComponent();
+        AccountDeviceNameText.Text = Environment.MachineName;
+        ActualThemeChanged += (_, _) =>
+        {
+            UpdateThemeSegmentVisuals(_activeTheme);
+            if (_lastContacts.Count > 0) RenderContacts(_lastContacts);
+            if (_lastMemories.Count > 0) RenderMemories(_lastMemories);
+        };
     }
 
     public void Initialize(IAivaApiClient api, AuthSessionService session, IConfigStore config, PermissionsStore perms)
@@ -33,6 +46,12 @@ public sealed partial class SettingsView : UserControl
         _config = config;
         _perms = perms;
         LoadLocalSettings();
+    }
+
+    public void UpdateDeviceStatus(bool isOnline)
+    {
+        AccountDeviceStatusText.Text = isOnline ? "Online" : "Offline";
+        AccountDeviceDot.Fill = ThemeResourceHelper.GetBrush(this, isOnline ? "StatusOnlineBrush" : "StatusOfflineBrush");
     }
 
     public void LoadLocalSettings()
@@ -45,12 +64,9 @@ public sealed partial class SettingsView : UserControl
             StartupSwitch.IsOn = cfg.StartWithWindows;
             BackgroundSwitch.IsOn = cfg.RunInBackground;
             WakeWordSwitch.IsOn = cfg.WakeWordEnabled;
-            ThemeCombo.SelectedIndex = cfg.ThemePreference switch
-            {
-                ThemePreference.Light => 1,
-                ThemePreference.Dark => 2,
-                _ => 0
-            };
+            VoiceRepliesSwitch.IsOn = cfg.VoiceRepliesEnabled;
+            _activeTheme = cfg.ThemePreference;
+            UpdateThemeSegmentVisuals(_activeTheme);
 
             var p = _perms.GetSnapshot();
             PermOpenApps.IsOn = p.OpenApps;
@@ -63,12 +79,33 @@ public sealed partial class SettingsView : UserControl
             PermPower.IsOn = p.SystemPower;
 
             AccountSummaryText.Text = string.IsNullOrWhiteSpace(cfg.UserEmail)
-                ? $"Not signed in · Server: {cfg.ServerUrl}"
-                : $"{cfg.UserName} ({cfg.UserEmail}) · Server: {cfg.ServerUrl}";
+                ? "Not signed in"
+                : cfg.UserEmail;
+            AccountDeviceNameText.Text = string.IsNullOrWhiteSpace(cfg.DeviceName)
+                ? Environment.MachineName
+                : cfg.DeviceName;
         }
         finally
         {
             _suppressEvents = false;
+        }
+    }
+
+    private void UpdateThemeSegmentVisuals(ThemePreference pref)
+    {
+        var activeBg = ThemeResourceHelper.GetBrush(this, "AccentBrownBrush");
+        var activeFg = ThemeResourceHelper.GetBrush(this, "AccentForegroundBrush");
+        var inactiveBg = new SolidColorBrush(Colors.Transparent);
+        var inactiveFg = ThemeResourceHelper.GetBrush(this, "TextPrimaryBrush");
+
+        ApplySeg(ThemeLightBtn, pref == ThemePreference.Light);
+        ApplySeg(ThemeDarkBtn, pref == ThemePreference.Dark);
+        ApplySeg(ThemeSystemBtn, pref == ThemePreference.System);
+
+        void ApplySeg(Button btn, bool active)
+        {
+            btn.Background = active ? activeBg : inactiveBg;
+            btn.Foreground = active ? activeFg : inactiveFg;
         }
     }
 
@@ -80,15 +117,21 @@ public sealed partial class SettingsView : UserControl
         var wa = await _api.GetWhatsAppStatusAsync();
         if (wa.Ok && wa.Data != null)
         {
-            WaStatusText.Text = string.IsNullOrWhiteSpace(wa.Data.LinkedPhoneMasked)
-                ? $"Not linked · Gate: {wa.Data.GateState}"
-                : $"Linked to {wa.Data.LinkedPhoneMasked} · Session: {wa.Data.SessionState}";
-            WaUnlinkButton.Visibility = string.IsNullOrWhiteSpace(wa.Data.LinkedPhoneMasked) ? Visibility.Collapsed : Visibility.Visible;
+            bool linked = !string.IsNullOrWhiteSpace(wa.Data.LinkedPhoneMasked);
+            WaStatusText.Text = linked
+                ? $"Linked to {wa.Data.LinkedPhoneMasked} · {wa.Data.SessionState}"
+                : "Talk to AIVA from WhatsApp";
+            _suppressEvents = true;
+            WaEnableSwitch.IsOn = linked;
+            _suppressEvents = false;
+            WaLinkedActionsRow.Visibility = linked ? Visibility.Visible : Visibility.Collapsed;
+            WaUnlinkButton.Visibility = linked ? Visibility.Visible : Visibility.Collapsed;
         }
 
         var contacts = await _api.GetWhatsAppContactsAsync();
         if (contacts.Ok && contacts.Data != null)
         {
+            _lastContacts = contacts.Data;
             RenderContacts(contacts.Data);
         }
 
@@ -103,6 +146,7 @@ public sealed partial class SettingsView : UserControl
             _suppressEvents = false;
 
             MemoryCountText.Text = $"{mem.Data.Memories.Count} stored memories · {mem.Data.Reminders.Count} reminders";
+            _lastMemories = mem.Data.Memories;
             RenderMemories(mem.Data.Memories);
         }
     }
@@ -114,7 +158,7 @@ public sealed partial class SettingsView : UserControl
         {
             var border = new Border
             {
-                Background = (Brush)Application.Current.Resources["CardSubtleBrush"],
+                Background = ThemeResourceHelper.GetBrush(this, "CardSubtleBrush"),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(12, 8, 12, 8)
             };
@@ -128,9 +172,13 @@ public sealed partial class SettingsView : UserControl
                 Text = $"{c.DisplayName}{aliases} — {c.PhoneE164}",
                 FontSize = 13,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"]
+                Foreground = ThemeResourceHelper.GetBrush(this, "TextPrimaryBrush")
             };
-            var del = new Button { Content = "Remove", Padding = new Thickness(10, 4, 10, 4) };
+            var del = new Button
+            {
+                Content = "Remove",
+                Style = (Style)Application.Current.Resources["CompactPillButtonStyle"]
+            };
             del.Click += async (_, _) =>
             {
                 if (_api != null)
@@ -154,7 +202,7 @@ public sealed partial class SettingsView : UserControl
         {
             var border = new Border
             {
-                Background = (Brush)Application.Current.Resources["CardSubtleBrush"],
+                Background = ThemeResourceHelper.GetBrush(this, "CardSubtleBrush"),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(12, 8, 12, 8)
             };
@@ -169,9 +217,13 @@ public sealed partial class SettingsView : UserControl
                 FontSize = 12.5,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"]
+                Foreground = ThemeResourceHelper.GetBrush(this, "TextPrimaryBrush")
             };
-            var del = new Button { Content = "Forget", Padding = new Thickness(10, 4, 10, 4) };
+            var del = new Button
+            {
+                Content = "Forget",
+                Style = (Style)Application.Current.Resources["CompactPillButtonStyle"]
+            };
             del.Click += async (_, _) =>
             {
                 if (_api != null)
@@ -185,6 +237,29 @@ public sealed partial class SettingsView : UserControl
             g.Children.Add(del);
             border.Child = g;
             RecentMemoriesPanel.Children.Add(border);
+        }
+    }
+
+    private async void WaEnableSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents) return;
+        if (!WaEnableSwitch.IsOn)
+        {
+            if (_api != null)
+            {
+                await _api.UnlinkWhatsAppAsync();
+                WaCodeBox.Visibility = Visibility.Collapsed;
+                await RefreshCloudAsync();
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(WaPhoneBox.Text))
+        {
+            WaStatusText.Text = "Enter your WhatsApp number below and click Save.";
+            WaPhoneBox.Focus(FocusState.Programmatic);
+        }
+        else
+        {
+            WaStartLink_Click(sender, e);
         }
     }
 
@@ -298,19 +373,30 @@ public sealed partial class SettingsView : UserControl
         }
     }
 
-    private void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void ThemeSegment_Click(object sender, RoutedEventArgs e)
     {
-        if (_suppressEvents || _config == null) return;
-        var pref = ThemeCombo.SelectedIndex switch
+        if (_config == null || sender is not Button btn || btn.Tag is not string tag) return;
+        var pref = tag switch
         {
-            1 => ThemePreference.Light,
-            2 => ThemePreference.Dark,
-            _ => ThemePreference.System
+            "Dark" => ThemePreference.Dark,
+            "System" => ThemePreference.System,
+            _ => ThemePreference.Light
         };
+        _activeTheme = pref;
+        UpdateThemeSegmentVisuals(pref);
         var cfg = _config.Load();
         cfg.ThemePreference = pref;
         _config.Save(cfg);
         ThemeChangedRequested?.Invoke(this, pref);
+    }
+
+    private void VoiceRepliesSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents || _config == null) return;
+        var cfg = _config.Load();
+        cfg.VoiceRepliesEnabled = VoiceRepliesSwitch.IsOn;
+        _config.Save(cfg);
+        VoiceRepliesToggled?.Invoke(this, VoiceRepliesSwitch.IsOn);
     }
 
     private void StartupSwitch_Toggled(object sender, RoutedEventArgs e)

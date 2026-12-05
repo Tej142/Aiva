@@ -4,41 +4,164 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="28,20,28,36" MaxWidth="820" Spacing="18">
-            <StackPanel Spacing="3">
-                <TextBlock Text="Help &amp; App Updates" FontFamily="{StaticResource AivaDisplayFont}" FontWeight="Light" FontSize="26" Foreground="{ThemeResource TextPrimaryBrush}" />
-                <TextBlock Text="Shortcuts, voice usage, and automatic update verification against aivaserve.duckdns.org." FontSize="13.5" Foreground="{ThemeResource TextSecondaryBrush}" />
-            </StackPanel>
+        <Grid Padding="40,20,40,36">
+            <StackPanel MaxWidth="1040" HorizontalAlignment="Stretch" Spacing="20">
+                <!-- Header -->
+                <StackPanel Spacing="3">
+                    <TextBlock Text="Help" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="26" Foreground="{ThemeResource TextPrimaryBrush}" />
+                    <TextBlock Text="Find answers or get in touch." FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                </StackPanel>
 
-            <!-- Software Update Card -->
-            <Border Style="{StaticResource AivaCardBorderStyle}">
-                <StackPanel Spacing="12">
-                    <Grid>
+                <!-- Search Help Capsule -->
+                <Border
+                    x:Name="HelpSearchBorder"
+                    Height="48"
+                    CornerRadius="24"
+                    Padding="18,0"
+                    Background="{ThemeResource CommandBarSurfaceBrush}"
+                    BorderBrush="{ThemeResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    Translation="0,0,4">
+                    <Border.Shadow>
+                        <ThemeShadow />
+                    </Border.Shadow>
+                    <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="2">
-                            <TextBlock Text="AIVA Desktop for Windows" FontWeight="SemiBold" FontSize="15.5" Foreground="{ThemeResource TextPrimaryBrush}" />
-                            <TextBlock x:Name="InstalledVersionText" Text="Installed version: 1.0.0" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" />
-                        </StackPanel>
-                        <Button Grid.Column="1" Style="{StaticResource PrimaryPillButtonStyle}" Content="Check for Updates" Click="CheckUpdates_Click" />
+                        <FontIcon Grid.Column="0" Glyph="&#xE721;" FontSize="15" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBox
+                            x:Name="HelpSearchBox"
+                            Grid.Column="1"
+                            Style="{StaticResource ComposerTextBoxStyle}"
+                            PlaceholderText="Search help topics..."
+                            TextChanged="HelpSearchBox_TextChanged" />
                     </Grid>
-                    <TextBlock x:Name="UpdateStatusText" Text="Click Check for Updates to compare against the latest published release." FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource TextSecondaryBrush}" />
-                    <Button x:Name="InstallUpdateButton" Style="{StaticResource PrimaryPillButtonStyle}" Content="Download, Verify SHA-256 &amp; Update" Visibility="Collapsed" Click="InstallUpdate_Click" />
-                </StackPanel>
-            </Border>
+                </Border>
 
-            <!-- Voice & Shortcuts Reference -->
-            <Border Style="{StaticResource AivaCardBorderStyle}">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="Quick Commands &amp; Shortcuts" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
-                    <TextBlock FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource TextSecondaryBrush}" Text="• Push-to-Talk Voice: Press Ctrl+Space anywhere (even while minimized to tray) or click the microphone icon." />
-                    <TextBlock FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource TextSecondaryBrush}" Text="• Wake Word: Say 'Hey AIVA' or 'AIVA' when Wake Word detection is enabled in Settings." />
-                    <TextBlock FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource TextSecondaryBrush}" Text="• Device Control examples: 'Lock my laptop', 'Show recent downloads', 'Set volume to 40', 'Take a screenshot'." />
-                    <TextBlock FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource TextSecondaryBrush}" Text="• SmartScreen notice: Unsigned builds show Windows SmartScreen on first run — choose More info → Run anyway until OV/EV code signing is configured." />
-                </StackPanel>
-            </Border>
-        </StackPanel>
+                <!-- 2x2 Topic Cards Grid -->
+                <Grid ColumnSpacing="16" RowSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Button x:Name="TopicGettingStarted" Grid.Row="0" Grid.Column="0" Style="{StaticResource InteractiveCardButtonStyle}" Padding="20,18" Tag="started" Click="TopicCard_Click">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="40" Height="40" CornerRadius="10" Background="{ThemeResource CardSubtleBrush}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE734;" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="Getting started" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Set up AIVA in a few minutes." FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
+
+                    <Button x:Name="TopicVoiceCommands" Grid.Row="0" Grid.Column="1" Style="{StaticResource InteractiveCardButtonStyle}" Padding="20,18" Tag="voice" Click="TopicCard_Click">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="40" Height="40" CornerRadius="10" Background="{ThemeResource CardSubtleBrush}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE720;" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="Voice commands" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="What you can ask AIVA to do." FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
+
+                    <Button x:Name="TopicConnectPhone" Grid.Row="1" Grid.Column="0" Style="{StaticResource InteractiveCardButtonStyle}" Padding="20,18" Tag="phone" Click="TopicCard_Click">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="40" Height="40" CornerRadius="10" Background="{ThemeResource CardSubtleBrush}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE8EA;" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="Connect your phone" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Control your laptop from WhatsApp or mobile." FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
+
+                    <Button x:Name="TopicTroubleshooting" Grid.Row="1" Grid.Column="1" Style="{StaticResource InteractiveCardButtonStyle}" Padding="20,18" Tag="trouble" Click="TopicCard_Click">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="40" Height="40" CornerRadius="10" Background="{ThemeResource CardSubtleBrush}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE90F;" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="Troubleshooting" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Fix connection and sign-in problems." FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
+                </Grid>
+
+                <!-- Version & Updates Banner Card -->
+                <Border Style="{StaticResource AivaCardBorderStyle}" Padding="22,18" Translation="0,0,4">
+                    <Border.Shadow>
+                        <ThemeShadow />
+                    </Border.Shadow>
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock x:Name="HelpAppTitleText" Text="AIVA 2.0 for Windows" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="InstalledVersionText" Text="Version 2.0" FontFamily="{StaticResource AivaSansFont}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Style="{StaticResource OutlinedControlButtonStyle}" Content="Shortcuts" Click="Shortcuts_Click" />
+                            <Button Grid.Column="2" Style="{StaticResource PrimaryPillButtonStyle}" Content="Check for updates" Click="CheckUpdates_Click" />
+                        </Grid>
+
+                        <TextBlock
+                            x:Name="UpdateStatusText"
+                            Visibility="Collapsed"
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontSize="13"
+                            TextWrapping="Wrap"
+                            Foreground="{ThemeResource TextSecondaryBrush}" />
+
+                        <Button
+                            x:Name="InstallUpdateButton"
+                            Style="{StaticResource PrimaryPillButtonStyle}"
+                            Content="Download, Verify SHA-256 &amp; Update"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Left"
+                            Click="InstallUpdate_Click" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
     </ScrollViewer>
 </UserControl>

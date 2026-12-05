@@ -1,21 +1,20 @@
 # AIVA System & Application Status Report
 
-**Report Date:** November 1, 2026  
-**Environment:** Production / Cloud + Local Companion  
-**Cloud Instance:** Oracle Cloud VM (`140.245.254.83:5000`)  
+**Report Date:** December 5, 2026  
+**Environment:** Cloud Server + Dockerized Loopback SearXNG + Native Windows Desktop App (`windows-app/`, `AIVA 2.0`) + Public Download Site (`site/`)  
+**Cloud Domain:** `https://aivaserve.duckdns.org` (Oracle Cloud VM `140.245.254.83:5000`)  
 **Repository Branch:** `origin/main`  
-**Latest Commit:** `465da4c` (Overhaul: UI/UX, per-user data isolation, unified design system)
 
 ---
 
 ## 1. Executive Summary
 
-AIVA is fully transitioned into an enterprise-grade, multi-tenant personal AI ecosystem. It features:
-1. **Cloud Backend**: Deployed and active on Oracle Cloud Infrastructure under systemd supervisor (`aiva.service`), handling authenticated REST APIs, multi-tenant SQLite persistence, Brevo email OTP, and an outbound WebSocket command channel.
-2. **Per-User Data Isolation**: Multi-tenant architecture with strict token-derived `user_id` scoping across all memory engines, conversation histories, learned task patterns, and settings. Existing user data was migrated to `charanpc1420091@gmail.com`; new users receive a clean-slate onboarding.
-3. **Unified Design System**: Zero-dependency `tokens.css` with a refined dark-first aesthetic (`#0B0D12`), layered elevations, calm violet accent (`#6366F1`), light theme support, and locally bundled Inter `.woff2` typography (zero CDN dependencies).
-4. **Windows Companion App ("AIVA Device Agent")**: Frameless Electron 33 application with custom draggable titlebar, 6-box auto-advancing OTP, hardware permission controls, pause tray toggle, local action allowlist, and packaged NSIS installer (82.2 MB).
-5. **Quality & Verification**: 15/15 automated unit and isolation tests passing (`Ran 15 tests in 6.2s: OK`), 18 high-resolution UI screenshots captured across dark/light themes.
+AIVA now runs `AIVA 2.0` on a unified Japanese-minimal design system across its public download portal and native Windows desktop client, backed by autonomous Discovery Mode research on Oracle Cloud:
+1. **Public Download Website (`site/`)**: Warm cream/rose landing page at `https://aivaserve.duckdns.org/` featuring a 3-layer Fuji panorama hero, self-hosted `Outfit` & `Inter` typography, live Windows release resolution (`/api/releases/latest` -> `AIVA 2.0`), and an honest inactive Android placeholder.
+2. **Native Windows Desktop App (`windows-app/`, Version `2.0`)**: Native C# / `.NET 8` **WinUI 3** (`Windows App SDK 1.6`, `CommunityToolkit.Mvvm`) client packaged into [AIVA-Setup.exe](file:///d:/aiva/windows-app/dist/AIVA-Setup.exe) via Inno Setup 6 (`46,773,019` bytes / `44.6 MB`, SHA-256 `ef91e70119cac43c1427cbef17a6af3336fff9ed8e5c162137b03248916bfaf4`). Features split-aligned user/assistant chat bubbles (`ChatView`), clean tool metadata chips without raw JSON braces, and the dedicated **Discovery** workspace (`DiscoveryView`). Replaces the legacy Electron `windows-agent/` wrapper.
+3. **Discovery Mode (`core/discovery/` + `deploy/searxng/`)**: Active on Oracle Cloud (`aiva-searxng` Docker container bound to `127.0.0.1:8888`, `trafilatura 2.4.0`, `feedparser 6.0.14`, daily quotas configured in `.env`). Live cloud DB verified with `17` completed runs, `249` saved items (`162` approved, `87` pending), and explicit `discovery_search_notes` tool execution (`5.4 ms`). *(Follow-up optimization identified: `DiscoveryRetriever._vector_rerank` currently makes a remote embedding call that exceeds the `50 ms` prompt-injection cap and skips auto-injection.)*
+4. **Design System (`ThemeTokens.xaml`)**: Default **Light** cream/rose theme (`#FBF3EE`, `#FFF9F5`, `#6E4F45`, `#EE8472`, `#3A2A25`) and optional **Dark** warm plum-charcoal theme (`#17141C`, `#211D28`, `#C98C78`, `#EE8472`, `#F6ECE7`) with WinUI accent overrides (zero cyan/blue leakage), centered `MaxWidth="880"` layout (`MaxWidth="1040"` in Discovery), and crisp stadium capsules (`Height="56"`, `CornerRadius="28"`).
+5. **Verification**: `16/16` `tests/test_discovery_mode.py` passing locally and on Oracle VM; `40/40` `Aiva.Core.Tests` passing during the `AIVA 2.0` release build (`build-release.ps1 -Version "2.0"`).
 
 ---
 
@@ -25,12 +24,11 @@ AIVA is fully transitioned into an enterprise-grade, multi-tenant personal AI ec
 |---|---|---|
 | **Public Host IP** | `140.245.254.83` | Direct SSH & HTTP probing |
 | **Server Port** | `5000` (HTTP & WSS) | Live service listener |
-| **Operating System** | Oracle Linux Server 9.4 (UEK Kernel 5.15.0) | `uname -r` |
-| **Process Supervisor** | Systemd (`aiva.service`) | `systemctl is-active aiva` |
-| **Service Status** | **Active (Running)** (PID 56865) | `systemctl status aiva` |
-| **Process Memory** | ~43.0 MB (resident) | `systemctl status aiva` |
-| **Installer Hosting** | `/download/windows-agent` (82.2 MB) | HTTP 200 attachment download |
-| **Firewall (UFW/Firewalld)** | Port 5000 TCP `ACCEPT` enabled | `iptables` / Oracle Cloud Security List |
+| **Operating System** | Oracle Linux Server 9.8 (`x86_64`) | `cat /etc/os-release` |
+| **Runtime Services** | `aiva.service`, `aiva-whatsapp.service`, `docker.service` (`aiva-searxng`) | `systemctl is-active` -> all `active` |
+| **SearXNG Loopback** | `127.0.0.1:8888->8080/tcp` (non-public loopback only) | `docker ps` / `ss -tlnp` |
+| **Installer Hosting** | `/downloads/AIVA-Setup.exe` & `/download/windows-agent` (`44.6 MB`, v`2.0`) | HTTP 200 + SHA-256 verified |
+| **Health & Gate** | `/health` `200 OK`, `/discovery/status` unauthenticated `401` | Live HTTPS checks |
 
 ### Live Healthcheck Response
 ```json
@@ -80,50 +78,39 @@ HTTP/1.1 200 OK
 - **Heartbeat:** Ping/pong every 30s with 10s timeout.
 - **Routing:** AIVA actions route to target device by name or default to the most recently active online device. Clear, human-friendly error messages if no device is online.
 
-### D. Windows Companion App ("AIVA Device Agent")
-- **Status:** **Packaged & Verified**
-- **Technology:** Electron 33, Node.js 20, native Windows DPAPI credential encryption.
+### D. Native Windows Desktop App (`windows-app/` — `AIVA 2.0`)
+- **Status:** **Built, Verified & Published (`AIVA-Setup.exe`, `44.6 MB`, SHA-256 `ef91e70119cac43c1427cbef17a6af3336fff9ed8e5c162137b03248916bfaf4`)**
+- **Technology:** C# / `.NET 8`, WinUI 3 (`Windows App SDK 1.6`), `CommunityToolkit.Mvvm`, NAudio, Windows SAPI (`System.Speech`), DPAPI encryption.
 - **UI Architecture:**
-  - Frameless custom window with draggable header, user initials avatar, device indicator, and native window controls.
-  - 6-box OTP input with auto-advance, clipboard paste, error shake animation, and 60s cooldown timer.
-  - Slim navigation sidebar: Assistant, Devices, Activity, Settings.
-  - System tray icon with "Pause control" toggle, show/hide, and quit handlers.
-  - Packaged with NSIS installer (`windows-agent/dist/AIVA Device Agent Setup 1.0.0.exe`).
+  - Custom extended titlebar with notification bell + unread indicator, Light/Dark manual toggle, fullscreen toggle, and collapsible navigation sidebar (`< 1040px`).
+  - Centered `MaxWidth="880"` views (`Home`, `Chat` with right-aligned user bubbles and left-aligned AIVA bubbles, `Devices`, `Settings`, `Help`, `Login`), `MaxWidth="1040"` `Discovery` view, and honest `Coming soon` cards (`Projects`, `Automation`, `Tools`).
+  - Passwordless 6-digit email OTP auth flow (`LoginView`), voice PTT (`Ctrl+Space`) + offline `"Hey AIVA"` wake word, and system tray persistence (`--background`).
+  - Packaged with Inno Setup 6 via `windows-app/build-release.ps1 -Version "2.0"` -> `windows-app/dist/AIVA-Setup.exe`.
 
-### E. Unified Design System (`tokens.css`)
-- **Status:** **Deployed on Web HUD & Desktop App**
-- **Theme:** Dark `#0B0D12` base with elevation layers, violet `#6366F1` primary accent, and light mode support (`[data-theme="light"]`).
-- **Typography:** Bundled Inter woff2 (Regular, Medium, SemiBold, Bold) in `ui/fonts/` and `windows-agent/src/renderer/fonts/` (zero external CDN dependency).
-- **Accessibility:** High-contrast focus rings, keyboard navigation, smooth motion with `prefers-reduced-motion` fallbacks.
+### E. Discovery Mode (`core/discovery/` + SearXNG)
+- **Status:** **Deployed Live on Oracle Cloud VM (with one automatic-retrieval timing optimization pending)**
+- **Live Metrics (User `0bc3e6b0`):** `17` completed runs, `249` notes saved (`162` approved, `87` pending), `5` items verified active via `discovery_search_notes` (`5.4 ms`).
+- **Pending Tune:** `DiscoveryRetriever._vector_rerank` currently invokes `get_embedding_sync` synchronously inside the `50 ms` retrieval budget when the query embedding is uncached, exceeding `50 ms` (`~94–97 ms`) and skipping automatic `<reference_notes>` prompt injection. Updating `_vector_rerank` to cache-only lookup + FTS5 fallback keeps latency at `3–13 ms`.
+
+### F. Japanese-Minimal Design System (`ThemeTokens.xaml` + `site/styles.css`)
+- **Status:** **Deployed on Download Site & Native Desktop Client**
+- **Light Theme (Default):** `#FBF3EE` warm cream base, `#FFF9F5` cards, `#6E4F45` brown accent, `#EE8472` sun coral, `#3A2A25` / `#5B4A44` ink.
+- **Dark Theme (Optional):** `#17141C` deep plum-charcoal base, `#211D28` cards, `#C98C78` rose-brown accent, `#EE8472` sun coral, `#F6ECE7` / `#CBB9B2` ink (zero cyan/indigo/navy anywhere).
+- **Typography:** Self-hosted `Outfit` & `Inter` fonts in `site/fonts/` and `windows-app/src/Aiva.Desktop/Assets/Fonts/` (zero external CDN calls).
 
 ---
 
-## 4. Verification Suite & UI Screenshots
+## 4. Verification Summary
 
-### Automated Test Suite (`python -m unittest discover tests`)
-- `tests/test_data_isolation.py` (5 tests): Multi-user data isolation across memory, history, devices, and settings.
-- `tests/test_device_e2e.py` (2 tests): End-to-end device registration, heartbeat, and tool dispatch.
-- `tests/test_device_registry.py` (3 tests): Device creation, token generation, revocation, and rename.
-- `tests/test_auth_service.py` (5 tests): OTP generation, validation, rate limiting, and token refresh.
-- **Result:** **15 / 15 Tests Passed (100% pass rate).**
-
-### Screenshot Catalog (`docs/screenshots/`)
-| View | Dark Theme | Light Theme | Description |
-|---|---|---|---|
-| **Login** | `login_dark.png` | `login_light.png` | Email input with floating labels and branding panel |
-| **Register** | `register_dark.png` | `register_light.png` | Name, email, and terms & conditions checkbox |
-| **OTP Verification** | `otp_dark.png` | `otp_light.png` | 6-box digit input, masked email, and countdown |
-| **Loading State** | `loading_dark.png` | `loading_light.png` | Branded spinner and personalized greeting |
-| **Error Banner** | `error_dark.png` | `error_light.png` | Friendly error banner with input shake animation |
-| **Assistant Home** | `home_dark.png` | `home_light.png` | Integrated Web HUD canvas with status pills |
-| **Devices View** | `devices_dark.png` | `devices_light.png` | Active device cards, status badges, rename/revoke |
-| **Activity Log** | `activity_dark.png` | `activity_light.png` | Execution audit log with status badges and latencies |
-| **Settings & Permissions** | `settings_dark.png` | `settings_light.png` | Profile info, server URL, and capability toggles |
+- **`tests/test_discovery_mode.py`:** **`16 / 16` passed** locally (`4.35s`, 2026-12-05) and **`16 / 16` passed** on Oracle VM (2026-12-04), covering schema/FTS5, per-user isolation, SSRF & `robots.txt` guards, 6 search adapters, safety/quality gates, idle worker/quotas, `< 50 ms` / `<= 600` token retrieval contract, 4 agent tools, and `--dry-run`.
+- **`windows-app/tests/Aiva.Core.Tests`:** **`40 / 40` passed** (`361 ms`) during the `AIVA 2.0` release build (`build-release.ps1 -Version "2.0"`), including `DiscoveryProtocolTests`.
+- *(Historical baseline `2026-12-03`: `7/7` `tests/test_download_site.py`, `15/15` early isolation/device/auth regression tests, and `56` WinUI desktop Light/Dark screenshots audited.)*
 
 ---
 
 ## 5. Deployment & Release Information
 
-- **Web HUD URL:** `http://140.245.254.83:5000/`
-- **Windows App Download:** `http://140.245.254.83:5000/download/windows-agent`
+- **Public Download Site:** `https://aivaserve.duckdns.org/`
+- **Windows App Download Endpoint:** `https://aivaserve.duckdns.org/downloads/AIVA-Setup.exe` (and `/download/windows-agent`, resolved via `storage/downloads/latest.json`)
+- **Release Publishing Command:** `python scripts/release.py --platform windows --file windows-app/dist/AIVA-Setup.exe --version 2.0 --filename AIVA-Setup.exe`
 - **GitHub Repository:** `https://github.com/Tej142/Aiva.git`

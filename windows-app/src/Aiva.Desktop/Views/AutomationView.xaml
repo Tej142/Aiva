@@ -1,0 +1,61 @@
+<UserControl
+    x:Class="Aiva.Desktop.Views.AutomationView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Grid Padding="40,20,40,36">
+            <StackPanel MaxWidth="1040" HorizontalAlignment="Stretch" Spacing="20">
+                <!-- Header -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                        <TextBlock Text="Automation" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="26" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <TextBlock Text="Let AIVA run routines for you." FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Style="{StaticResource PrimaryPillButtonStyle}" VerticalAlignment="Center" Click="NewAutomation_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE710;" FontSize="13" />
+                            <TextBlock Text="New automation" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <!-- Grouped Automations Card -->
+                <Border Style="{StaticResource AivaCardBorderStyle}" Padding="0" Translation="0,0,4">
+                    <Border.Shadow>
+                        <ThemeShadow />
+                    </Border.Shadow>
+                    <StackPanel>
+                        <TextBlock
+                            Text="Your automations"
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontWeight="SemiBold"
+                            FontSize="15.5"
+                            Foreground="{ThemeResource TextPrimaryBrush}"
+                            Margin="22,18,22,10" />
+                        <TextBlock
+                            x:Name="AutomationsEmptyText"
+                            Text="No scheduled automations yet. Click + New automation to schedule a reminder or routine."
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontSize="13"
+                            Foreground="{ThemeResource TextSecondaryBrush}"
+                            Margin="22,4,22,20"
+                            Visibility="Collapsed" />
+                        <StackPanel x:Name="AutomationsListPanel" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Footer Safety Note -->
+                <TextBlock
+                    Text="Automations that change your devices ask for confirmation the first time they run."
+                    FontFamily="{StaticResource AivaSansFont}"
+                    FontSize="12.5"
+                    Foreground="{ThemeResource TextSecondaryBrush}" />
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

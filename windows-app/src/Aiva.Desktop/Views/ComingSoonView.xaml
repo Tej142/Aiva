@@ -5,14 +5,15 @@
     <Grid Padding="36">
         <Border
             Style="{StaticResource AivaCardBorderStyle}"
+            MinWidth="420"
             MaxWidth="520"
             VerticalAlignment="Center"
             HorizontalAlignment="Center"
-            Padding="36,32">
+            Padding="40,34">
             <StackPanel Spacing="14" HorizontalAlignment="Center">
                 <Border
                     Width="56" Height="56"
-                    CornerRadius="999"
+                    CornerRadius="28"
                     Background="{ThemeResource PlaceholderBgBrush}"
                     BorderBrush="{ThemeResource PlaceholderBorderBrush}"
                     BorderThickness="1"
@@ -28,8 +29,8 @@
                     Foreground="{ThemeResource TextPrimaryBrush}"
                     HorizontalAlignment="Center" />
                 <Border
-                    CornerRadius="999"
-                    Padding="12,4"
+                    CornerRadius="14"
+                    Padding="12,5"
                     Background="{ThemeResource PlaceholderBgBrush}"
                     BorderBrush="{ThemeResource PlaceholderBorderBrush}"
                     BorderThickness="1"

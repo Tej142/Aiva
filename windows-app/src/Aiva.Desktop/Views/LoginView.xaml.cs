@@ -1,3 +1,4 @@
+using Aiva.Desktop.Helpers;
 using Aiva.Desktop.ViewModels;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -15,6 +16,19 @@ public sealed partial class LoginView : UserControl
     public LoginView()
     {
         InitializeComponent();
+        Loaded += (_, _) => UpdateLogoTheme();
+        ActualThemeChanged += (_, _) =>
+        {
+            UpdateLogoTheme();
+            RenderState();
+        };
+    }
+
+    private void UpdateLogoTheme()
+    {
+        var suffix = ActualTheme == ElementTheme.Dark ? "-dark" : "";
+        LoginLogoImage.Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(
+            new Uri($"ms-appx:///Assets/Images/aiva-mark{suffix}.svg"));
     }
 
     public void Bind(LoginViewModel vm)
@@ -40,9 +54,9 @@ public sealed partial class LoginView : UserControl
         NameFieldPanel.Visibility = _vm.IsRegisterMode ? Visibility.Visible : Visibility.Collapsed;
         TabSignIn.Background = _vm.IsRegisterMode
             ? new SolidColorBrush(Colors.Transparent)
-            : (Brush)Application.Current.Resources["CardHoverBackgroundBrush"];
+            : ThemeResourceHelper.GetBrush(this, "CardHoverBackgroundBrush");
         TabRegister.Background = _vm.IsRegisterMode
-            ? (Brush)Application.Current.Resources["CardHoverBackgroundBrush"]
+            ? ThemeResourceHelper.GetBrush(this, "CardHoverBackgroundBrush")
             : new SolidColorBrush(Colors.Transparent);
 
         bool hasErr = !string.IsNullOrWhiteSpace(_vm.ErrorMessage);
@@ -50,7 +64,7 @@ public sealed partial class LoginView : UserControl
         ErrorText.Text = _vm.ErrorMessage;
 
         bool hasStatus = !string.IsNullOrWhiteSpace(_vm.StatusMessage);
-        StatusBanner.Visibility = hasStatus ? Visibility.Visible : Visibility.Collapsed;
+        StatusBanner.Visibility = (hasStatus && _vm.Stage != LoginStage.SignedIn) ? Visibility.Visible : Visibility.Collapsed;
         StatusText.Text = _vm.StatusMessage;
         BusySpinner.IsActive = _vm.IsBusy;
         BusySpinner.Visibility = _vm.IsBusy ? Visibility.Visible : Visibility.Collapsed;

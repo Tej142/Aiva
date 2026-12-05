@@ -108,6 +108,8 @@ def register_builtin_tools(
     whatsapp_service: Any = None,
     memory_engine: Any = None,
     db: Any = None,
+    discovery_store: Any = None,
+    discovery_scheduler: Any = None,
 ) -> ToolRegistry:
     """Register all built-in Phase 1 & Phase 2 tools onto `registry`."""
 
@@ -1121,6 +1123,251 @@ def register_builtin_tools(
         timeout_s=5.0,
         parallel_safe=False,
         category="device",
+    ))
+
+    # 17. Discovery Mode Tools (voice & text)
+    def _resolve_disc_store():
+        if discovery_store is not None:
+            return discovery_store
+        if kernel is not None and getattr(kernel, "discovery_store", None) is not None:
+            return kernel.discovery_store
+        eff_db = db or (getattr(memory_engine, "db", None) if memory_engine is not None else None)
+        if eff_db is None:
+            return None
+        from core.discovery.store import DiscoveryStore
+
+        return DiscoveryStore(eff_db)
+
+    def _resolve_disc_scheduler():
+        if discovery_scheduler is not None:
+            return discovery_scheduler
+        if kernel is not None and getattr(kernel, "discovery_scheduler", None) is not None:
+            return kernel.discovery_scheduler
+        return None
+
+    async def handle_discovery_set(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+        err = _require_user(ctx)
+        if err:
+            return err
+        store = _resolve_disc_store()
+        if store is None:
+            return {"status": "error", "error": "discovery_unavailable", "message": "Discovery store is unavailable."}
+        mode = str(args.get("mode") or "").strip().lower()
+        enabled = mode == "on"
+        updated = store.set_enabled(ctx.user_id, enabled=enabled)
+        sched = _resolve_disc_scheduler()
+        if sched is not None:
+            if not updated["enabled"]:
+                sched.stop_user_run(ctx.user_id)
+            else:
+                sched.notify_user_enabled(ctx.user_id)
+        label = "ON" if updated["enabled"] else "OFF"
+        return {
+            "status": "success",
+            "enabled": updated["enabled"],
+            "message": f"Discovery Mode is now {label}.",
+        }
+
+    registry.register(ToolSpec(
+        name="discovery_set",
+        description=(
+            "Turn AIVA Discovery Mode ON or OFF for background autonomous learning. "
+            "WHEN to use: When the user says 'Aiva, discovery on', 'turn discovery off', 'enable background learning', or 'stop discovery'. "
+            "WHEN NOT to use: When asking about learned notes or status (use discovery_status or discovery_search_notes). "
+            "Example: discovery_set(mode='on') or discovery_set(mode='off')"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["on", "off"], "description": "Set Discovery Mode 'on' or 'off'."},
+            },
+            "required": ["mode"],
+        },
+        handler=handle_discovery_set,
+        risk=RISK_LOW,
+        risk_tier=1,
+        allowed_channels=("hud", "voice", "whatsapp"),
+        timeout_s=5.0,
+        parallel_safe=False,
+        category="discovery",
+    ))
+
+    async def handle_discovery_status(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+        err = _require_user(ctx)
+        if err:
+            return err
+        store = _resolve_disc_store()
+        if store is None:
+            return {"status": "error", "error": "discovery_unavailable", "message": "Discovery store is unavailable."}
+        summary = store.get_status_summary(ctx.user_id)
+        sched = _resolve_disc_scheduler()
+        rt = sched.get_user_runtime_state(ctx.user_id) if sched is not None else {"worker_running": False, "circuit_open": False}
+        state_lbl = "ON" if summary["enabled"] else "OFF"
+        q = summary["quotas"]
+        counts = summary["counts"]
+        return {
+            "status": "success",
+            **summary,
+            **rt,
+            "message": (
+                f"Discovery Mode is {state_lbl}. "
+                f"Saved today: {summary['items_saved_today']} "
+                f"(Pending: {counts['pending']}, Approved: {counts['approved']}). "
+                f"Quotas: {q['searches_used']}/{q['searches_limit']} searches, "
+                f"{q['pages_used']}/{q['pages_limit']} pages, "
+                f"{q['llm_calls_used']}/{q['llm_calls_limit']} LLM calls."
+            ),
+        }
+
+    registry.register(ToolSpec(
+        name="discovery_status",
+        description=(
+            "Check Discovery Mode toggle status, pending/approved note counts, last run status, and daily quota usage. "
+            "WHEN to use: When the user asks 'is discovery mode on?', 'discovery status', or 'how many notes did discovery save today?'. "
+            "Example: discovery_status()"
+        ),
+        parameters={"type": "object", "properties": {}},
+        handler=handle_discovery_status,
+        risk=RISK_READ,
+        risk_tier=0,
+        allowed_channels=("hud", "voice", "whatsapp"),
+        timeout_s=5.0,
+        parallel_safe=True,
+        category="discovery",
+    ))
+
+    async def handle_discovery_run_now(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+        err = _require_user(ctx)
+        if err:
+            return err
+        topic = (args.get("topic") or "").strip() or None
+        store = _resolve_disc_store()
+        if store is None:
+            return {"status": "error", "error": "discovery_unavailable", "message": "Discovery store is unavailable."}
+        if not store.get_settings(ctx.user_id)["enabled"]:
+            return {
+                "status": "blocked",
+                "error": "discovery_disabled",
+                "message": "Discovery Mode is currently OFF. Say 'discovery on' first to run research.",
+            }
+        sched = _resolve_disc_scheduler()
+        if sched is None:
+            return {"status": "error", "error": "worker_unavailable", "message": "Discovery worker is unavailable."}
+        try:
+            res = await sched.trigger_manual_run(ctx.user_id, topic=topic)
+            saved = int(res.get("items_saved") or 0)
+            used_topic = res.get("topic") or topic or "scheduled topics"
+            return {
+                "status": "success" if res.get("status") in ("completed", "skipped_budget") else "error",
+                "run": res,
+                "message": (
+                    f"Discovery run ({res.get('status')}) for '{used_topic}': saved {saved} note(s)."
+                ),
+            }
+        except ValueError as verr:
+            return {"status": "error", "error": "invalid_topic", "message": str(verr)}
+
+    registry.register(ToolSpec(
+        name="discovery_run_now",
+        description=(
+            "Trigger an immediate Discovery Mode research pass on an optional topic or the next queued topic. "
+            "WHEN to use: When the user says 'run discovery now' or 'research voice assistant UX in discovery mode'. "
+            "Example: discovery_run_now(topic='voice assistant confirmation UX')"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string", "description": "Optional research topic label."},
+            },
+        },
+        handler=handle_discovery_run_now,
+        risk=RISK_LOW,
+        risk_tier=1,
+        allowed_channels=("hud", "voice", "whatsapp"),
+        timeout_s=35.0,
+        parallel_safe=False,
+        category="discovery",
+    ))
+
+    async def handle_discovery_search_notes(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+        err = _require_user(ctx)
+        if err:
+            return err
+        store = _resolve_disc_store()
+        if store is None:
+            return {"status": "error", "error": "discovery_unavailable", "message": "Discovery store is unavailable."}
+        query = str(args.get("query") or "").strip()
+        status_arg = str(args.get("status") or "approved").strip().lower()
+        status_filter = None if status_arg == "all" else status_arg
+        limit = int(args.get("limit") or 5)
+
+        items = store.list_items(ctx.user_id, status=status_filter, query=query, limit=limit)
+        if not items and status_filter == "approved":
+            # Also mention if there are pending notes awaiting approval
+            pending_hits = store.list_items(ctx.user_id, status="pending", query=query, limit=limit)
+            if pending_hits:
+                return {
+                    "status": "success",
+                    "notes": [],
+                    "pending_count": len(pending_hits),
+                    "message": f"I found {len(pending_hits)} unapproved pending note(s) on '{query}' awaiting your review in Discovery.",
+                }
+            return {
+                "status": "empty",
+                "notes": [],
+                "message": f"I haven't saved any approved Discovery notes matching '{query}' yet.",
+            }
+
+        approved_ids = [it["id"] for it in items if it.get("status") == "approved"]
+        if approved_ids:
+            store.mark_items_used(ctx.user_id, approved_ids)
+
+        compact = [
+            {
+                "id": it["id"],
+                "kind": it["kind"],
+                "title": it["title"],
+                "summary": it["summary"],
+                "rule": it["rule"],
+                "source_url": it["source_url"],
+                "source_domain": it["source_domain"],
+                "status": it["status"],
+                "confidence": it["confidence"],
+            }
+            for it in items[:limit]
+        ]
+        bullets = "; ".join(f"{it['title']}: {it['rule'] or it['summary']}" for it in compact[:3])
+        return {
+            "status": "success",
+            "count": len(compact),
+            "notes": compact,
+            "message": f"Found {len(compact)} Discovery note(s): {bullets}",
+        }
+
+    registry.register(ToolSpec(
+        name="discovery_search_notes",
+        description=(
+            "Search AIVA's saved Discovery Mode knowledge notes (approved guidelines, how-tos, patterns, facts, trends). "
+            "WHEN to use: When the user asks 'what did you learn about voice assistants?', 'search discovery notes for X', or 'show saved notes on Y'. "
+            "Example: discovery_search_notes(query='voice assistants')"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search topic or keywords."},
+                "status": {"type": "string", "enum": ["approved", "pending", "all"], "description": "Default 'approved'."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+            },
+            "required": ["query"],
+        },
+        handler=handle_discovery_search_notes,
+        risk=RISK_READ,
+        risk_tier=0,
+        allowed_channels=("hud", "voice", "whatsapp"),
+        timeout_s=5.0,
+        untrusted_result=True,
+        parallel_safe=True,
+        category="discovery",
     ))
 
     return registry

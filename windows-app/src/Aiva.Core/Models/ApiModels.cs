@@ -288,6 +288,9 @@ public sealed class ReminderDto
 
     [JsonPropertyName("channel")]
     public string Channel { get; set; } = "hud";
+
+    [JsonPropertyName("recurrence")]
+    public string? Recurrence { get; set; }
 }
 
 public sealed class MemorySettingsDto

@@ -1,8 +1,10 @@
 using Aiva.Core.Models;
 using Aiva.Core.Services;
+using Aiva.Desktop.Helpers;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 
 namespace Aiva.Desktop.Views;
 
@@ -11,40 +13,38 @@ public sealed partial class DevicesView : UserControl
     private IAivaApiClient? _api;
     private IConfigStore? _configStore;
     private DeviceWebSocketAgent? _agent;
+    private Func<string, Task<CommandExecutionResult>>? _executeLocalActionAsync;
     private string _currentDeviceId = "";
+    private List<DeviceDto> _lastDevices = [];
+    private List<AuditLogEntry> _lastCloudLogs = [];
 
     public event EventHandler<string>? SummaryUpdated;
+    public event EventHandler<string>? RemoteActionPromptSubmitted;
 
     public DevicesView()
     {
         InitializeComponent();
+        ActualThemeChanged += (_, _) =>
+        {
+            RenderDevices(_lastDevices);
+            RenderAuditLogs(_lastCloudLogs);
+        };
     }
 
-    public void Initialize(IAivaApiClient api, IConfigStore configStore, DeviceWebSocketAgent agent)
+    public void Initialize(
+        IAivaApiClient api,
+        IConfigStore configStore,
+        DeviceWebSocketAgent agent,
+        Func<string, Task<CommandExecutionResult>>? executeLocalActionAsync = null)
     {
         _api = api;
         _configStore = configStore;
         _agent = agent;
+        _executeLocalActionAsync = executeLocalActionAsync;
 
-        LivePcNameText.Text = Environment.MachineName;
-        _agent.StatusChanged += (_, args) => DispatcherQueue.TryEnqueue(() => UpdateLiveBanner(args.State, args.Message));
+        _agent.StatusChanged += (_, _) => DispatcherQueue.TryEnqueue(() => RenderDevices(_lastDevices));
         _agent.ActivityRecorded += (_, _) => DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
-        UpdateLiveBanner(_agent.State, "Ready");
-    }
-
-    public void UpdateLiveBanner(DeviceConnectionState state, string detail)
-    {
-        bool online = state == DeviceConnectionState.Connected;
-        LiveWordText.Text = state switch
-        {
-            DeviceConnectionState.Connected => "Online",
-            DeviceConnectionState.Connecting => "Connecting",
-            DeviceConnectionState.Reconnecting => "Reconnecting",
-            DeviceConnectionState.VerificationRequired => "Verify Phone",
-            _ => "Offline"
-        };
-        LiveDot.Fill = (Brush)Application.Current.Resources[online ? "StatusOnlineBrush" : "StatusOfflineBrush"];
-        LiveStatusDetailText.Text = detail;
+        RenderDevices([]);
     }
 
     public async Task RefreshAsync()
@@ -55,173 +55,400 @@ public sealed partial class DevicesView : UserControl
         var devRes = await _api.GetDevicesAsync();
         if (devRes.Ok && devRes.Data != null)
         {
+            _lastDevices = devRes.Data;
             RenderDevices(devRes.Data);
-            int onlineCount = devRes.Data.Count(d => d.IsOnline || d.Status == "online");
+            int onlineCount = devRes.Data.Count(d =>
+            {
+                bool isThis = !string.IsNullOrEmpty(_currentDeviceId) && d.Id == _currentDeviceId;
+                return (isThis && _agent?.State == DeviceConnectionState.Connected)
+                    || d.IsOnline
+                    || string.Equals(d.Status, "online", StringComparison.OrdinalIgnoreCase);
+            });
             SummaryUpdated?.Invoke(this, $"{devRes.Data.Count} device(s) · {onlineCount} online");
         }
 
         var auditRes = await _api.GetAuditLogsAsync(30);
-        RenderAuditLogs(auditRes.Ok ? auditRes.Data ?? [] : []);
+        _lastCloudLogs = auditRes.Ok ? auditRes.Data ?? [] : [];
+        RenderAuditLogs(_lastCloudLogs);
     }
 
     private void RenderDevices(List<DeviceDto> devices)
     {
-        DevicesContainer.Children.Clear();
-        DevicesEmptyText.Visibility = devices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DevicesGrid.Children.Clear();
+        DevicesGrid.ColumnDefinitions.Clear();
+        DevicesGrid.RowDefinitions.Clear();
 
-        foreach (var dev in devices)
+        var list = devices.Count > 0
+            ? devices
+            : new List<DeviceDto>
+            {
+                new()
+                {
+                    Id = _currentDeviceId,
+                    Name = Environment.MachineName,
+                    Platform = "windows",
+                    Status = _agent?.State == DeviceConnectionState.Connected ? "online" : "offline",
+                    IsOnline = _agent?.State == DeviceConnectionState.Connected
+                }
+            };
+
+        DevicesEmptyText.Visibility = devices.Count == 0 && _agent?.State == DeviceConnectionState.Unregistered
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        for (int c = 0; c < 3; c++)
         {
-            bool isThis = !string.IsNullOrEmpty(_currentDeviceId) && dev.Id == _currentDeviceId;
-            bool isOnline = dev.IsOnline || string.Equals(dev.Status, "online", StringComparison.OrdinalIgnoreCase);
-
-            var card = new Border
-            {
-                Background = (Brush)Application.Current.Resources["CardBackgroundBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["BorderSubtleBrush"],
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(16, 12, 16, 12)
-            };
-
-            var grid = new Grid { ColumnSpacing = 12 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var info = new StackPanel { Spacing = 2 };
-            var title = dev.Name + (isThis ? " (This Device)" : "");
-            info.Children.Add(new TextBlock
-            {
-                Text = title,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                FontSize = 14,
-                Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"]
-            });
-            info.Children.Add(new TextBlock
-            {
-                Text = $"{dev.Platform} · v{dev.AppVersion}",
-                FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextSecondaryBrush"]
-            });
-            Grid.SetColumn(info, 0);
-            grid.Children.Add(info);
-
-            var statusPill = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-            statusPill.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
-            {
-                Width = 8,
-                Height = 8,
-                Fill = (Brush)Application.Current.Resources[isOnline ? "StatusOnlineBrush" : "StatusOfflineBrush"]
-            });
-            statusPill.Children.Add(new TextBlock
-            {
-                Text = isOnline ? "Online" : "Offline",
-                FontSize = 12.5,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"]
-            });
-            Grid.SetColumn(statusPill, 1);
-            grid.Children.Add(statusPill);
-
-            var renameBtn = new Button
-            {
-                Content = "Rename",
-                Style = (Style)Application.Current.Resources["SubtlePillButtonStyle"],
-                MinHeight = 34,
-                Padding = new Thickness(12, 4, 12, 4)
-            };
-            renameBtn.Click += async (_, _) => await PromptRenameAsync(dev);
-            Grid.SetColumn(renameBtn, 2);
-            grid.Children.Add(renameBtn);
-
-            var revokeBtn = new Button
-            {
-                Content = "Revoke",
-                Style = (Style)Application.Current.Resources["SubtlePillButtonStyle"],
-                MinHeight = 34,
-                Padding = new Thickness(12, 4, 12, 4)
-            };
-            revokeBtn.Click += async (_, _) => await ConfirmRevokeAsync(dev);
-            Grid.SetColumn(revokeBtn, 3);
-            grid.Children.Add(revokeBtn);
-
-            card.Child = grid;
-            DevicesContainer.Children.Add(card);
+            DevicesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         }
+
+        int rows = Math.Max(1, (int)Math.Ceiling(list.Count / 3.0));
+        for (int r = 0; r < rows; r++)
+        {
+            DevicesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            var card = BuildDeviceCard(list[i]);
+            Grid.SetRow(card, i / 3);
+            Grid.SetColumn(card, i % 3);
+            DevicesGrid.Children.Add(card);
+        }
+    }
+
+    private Border BuildDeviceCard(DeviceDto dev)
+    {
+        bool isThis = (!string.IsNullOrEmpty(_currentDeviceId) && dev.Id == _currentDeviceId)
+            || string.Equals(dev.Name, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+        bool isOnline = (isThis && _agent?.State == DeviceConnectionState.Connected)
+            || dev.IsOnline
+            || string.Equals(dev.Status, "online", StringComparison.OrdinalIgnoreCase);
+        bool isPhone = dev.Platform.Contains("android", StringComparison.OrdinalIgnoreCase)
+            || dev.Platform.Contains("phone", StringComparison.OrdinalIgnoreCase);
+
+        var card = new Border
+        {
+            Background = ThemeResourceHelper.GetBrush(this, "CardBackgroundBrush"),
+            BorderBrush = ThemeResourceHelper.GetBrush(this, "BorderSubtleBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(20, 18, 20, 18)
+        };
+
+        var root = new StackPanel { Spacing = 14 };
+
+        // Header: Icon Box + Name/Subtitle + Overflow Menu
+        var head = new Grid { ColumnSpacing = 12 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var iconBox = new Border
+        {
+            Width = 38,
+            Height = 38,
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeResourceHelper.GetBrush(this, "CardSubtleBrush"),
+            Child = new FontIcon
+            {
+                Glyph = isPhone ? "\uE8EA" : "\uE7F8",
+                FontSize = 16,
+                Foreground = ThemeResourceHelper.GetBrush(this, "TextPrimaryBrush")
+            }
+        };
+
+        var meta = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        meta.Children.Add(new TextBlock
+        {
+            Text = dev.Name,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontSize = 15,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = ThemeResourceHelper.GetBrush(this, "TextPrimaryBrush")
+        });
+
+        var subLabel = FormatPlatform(dev.Platform);
+        if (isThis) subLabel += " · This device";
+        else if (!isOnline && dev.LastSeen > 0) subLabel += $" · Last seen {FormatRelativeTime(dev.LastSeen)}";
+        meta.Children.Add(new TextBlock
+        {
+            Text = subLabel,
+            FontSize = 12.5,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = ThemeResourceHelper.GetBrush(this, "TextSecondaryBrush")
+        });
+
+        var moreBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["GhostPillButtonStyle"],
+            Padding = new Thickness(8, 0, 8, 0),
+            Visibility = string.IsNullOrWhiteSpace(dev.Id) ? Visibility.Collapsed : Visibility.Visible,
+            Content = new FontIcon
+            {
+                Glyph = "\uE712",
+                FontSize = 13,
+                Foreground = ThemeResourceHelper.GetBrush(this, "TextSecondaryBrush")
+            }
+        };
+        var menu = new MenuFlyout();
+        var renameItem = new MenuFlyoutItem { Text = "Rename device" };
+        renameItem.Click += async (_, _) => await PromptRenameAsync(dev);
+        var revokeItem = new MenuFlyoutItem { Text = "Revoke device" };
+        revokeItem.Click += async (_, _) => await ConfirmRevokeAsync(dev);
+        menu.Items.Add(renameItem);
+        menu.Items.Add(revokeItem);
+        moreBtn.Flyout = menu;
+
+        Grid.SetColumn(iconBox, 0);
+        Grid.SetColumn(meta, 1);
+        Grid.SetColumn(moreBtn, 2);
+        head.Children.Add(iconBox);
+        head.Children.Add(meta);
+        head.Children.Add(moreBtn);
+        root.Children.Add(head);
+
+        // Status Indicator Row
+        var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        statusRow.Children.Add(new Ellipse
+        {
+            Width = 7,
+            Height = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+            Fill = ThemeResourceHelper.GetBrush(this, isOnline ? "StatusOnlineBrush" : "StatusOfflineBrush")
+        });
+        statusRow.Children.Add(new TextBlock
+        {
+            Text = isOnline ? "Online" : "Offline",
+            FontSize = 12.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+            Foreground = ThemeResourceHelper.GetBrush(this, isOnline ? "TextPrimaryBrush" : "TextSecondaryBrush")
+        });
+        root.Children.Add(statusRow);
+
+        // 4 Quick Action Tiles
+        var tiles = new Grid { ColumnSpacing = 8 };
+        for (int c = 0; c < 4; c++)
+        {
+            tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+
+        var tile1 = BuildActionTile("\uE72E", "Lock", isOnline, async () => await RunDeviceActionAsync(dev, isThis, "lock_screen", $"Lock {dev.Name}"));
+        var tile2 = BuildActionTile("\uE708", isPhone ? "Ring" : "Sleep", isOnline, async () => await RunDeviceActionAsync(dev, isThis, isPhone ? "ring" : "sleep", $"Put {dev.Name} to sleep"));
+        var tile3 = BuildActionTile("\uE722", isPhone ? "Capture" : "Screenshot", isOnline, async () => await RunDeviceActionAsync(dev, isThis, "screenshot", $"Take a screenshot on {dev.Name}"));
+
+        var powerTile = BuildActionTile("\uE7E8", "Power", isOnline, null);
+        var powerMenu = new MenuFlyout();
+        var sleepOpt = new MenuFlyoutItem { Text = "Sleep" };
+        sleepOpt.Click += async (_, _) => await RunDeviceActionAsync(dev, isThis, "sleep", $"Put {dev.Name} to sleep");
+        var restartOpt = new MenuFlyoutItem { Text = "Restart" };
+        restartOpt.Click += async (_, _) => await RunDeviceActionAsync(dev, isThis, "restart", $"Restart {dev.Name}");
+        var shutdownOpt = new MenuFlyoutItem { Text = "Shut down" };
+        shutdownOpt.Click += async (_, _) => await RunDeviceActionAsync(dev, isThis, "shutdown", $"Shut down {dev.Name}");
+        powerMenu.Items.Add(sleepOpt);
+        powerMenu.Items.Add(restartOpt);
+        powerMenu.Items.Add(shutdownOpt);
+        powerTile.Flyout = powerMenu;
+
+        Grid.SetColumn(tile1, 0);
+        Grid.SetColumn(tile2, 1);
+        Grid.SetColumn(tile3, 2);
+        Grid.SetColumn(powerTile, 3);
+        tiles.Children.Add(tile1);
+        tiles.Children.Add(tile2);
+        tiles.Children.Add(tile3);
+        tiles.Children.Add(powerTile);
+        root.Children.Add(tiles);
+
+        card.Child = root;
+        return card;
+    }
+
+    private Button BuildActionTile(string glyph, string label, bool enabled, Func<Task>? onClick)
+    {
+        var btn = new Button
+        {
+            Style = (Style)Application.Current.Resources["DeviceTileButtonStyle"],
+            IsEnabled = enabled
+        };
+
+        var stack = new StackPanel
+        {
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        stack.Children.Add(new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 15,
+            Foreground = ThemeResourceHelper.GetBrush(this, enabled ? "TextPrimaryBrush" : "TextMutedBrush")
+        });
+        stack.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 11.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Foreground = ThemeResourceHelper.GetBrush(this, enabled ? "TextPrimaryBrush" : "TextMutedBrush")
+        });
+
+        btn.Content = stack;
+        if (onClick != null)
+        {
+            btn.Click += async (_, _) => await onClick();
+        }
+        return btn;
+    }
+
+    private async Task RunDeviceActionAsync(DeviceDto dev, bool isThis, string action, string remotePrompt)
+    {
+        if (isThis && _executeLocalActionAsync != null)
+        {
+            var result = await _executeLocalActionAsync(action);
+            var msg = result.Output.TryGetValue("message", out var m) && m != null
+                ? m.ToString() ?? action
+                : $"{FormatActionTitle(action)}: {result.Status}";
+            ShowFeedback(msg);
+            await RefreshAsync();
+            return;
+        }
+
+        RemoteActionPromptSubmitted?.Invoke(this, remotePrompt);
+    }
+
+    private void ShowFeedback(string text)
+    {
+        ActionFeedbackText.Text = text;
+        ActionFeedbackBanner.Visibility = Visibility.Visible;
+    }
+
+    private void DismissFeedback_Click(object sender, RoutedEventArgs e)
+    {
+        ActionFeedbackBanner.Visibility = Visibility.Collapsed;
     }
 
     private void RenderAuditLogs(List<AuditLogEntry> cloudLogs)
     {
         AuditContainer.Children.Clear();
-        var items = new List<(string Action, string Status, string Detail, DateTimeOffset Time)>();
+        var items = new List<(string Action, string Status, string Source, DateTimeOffset Time)>();
+        var deviceNameLookup = _lastDevices.ToDictionary(d => d.Id, d => d.Name);
 
         if (_agent != null)
         {
-            foreach (var loc in _agent.RecentActivity.Take(20))
+            foreach (var loc in _agent.RecentActivity.Take(15))
             {
-                items.Add((loc.Action, loc.Status, $"{loc.Message} ({loc.LatencyMs}ms)", loc.Timestamp));
+                items.Add((loc.Action, loc.Status, $"This device ({Environment.MachineName})", loc.Timestamp));
             }
         }
 
-        foreach (var cl in cloudLogs.Take(25))
+        foreach (var cl in cloudLogs.Take(20))
         {
             var dt = DateTimeOffset.FromUnixTimeSeconds((long)cl.CreatedAt).ToLocalTime();
-            items.Add((cl.Action, cl.Status, cl.ParamsJson, dt));
+            var devLabel = !string.IsNullOrWhiteSpace(cl.DeviceId) && deviceNameLookup.TryGetValue(cl.DeviceId, out var name)
+                ? name
+                : "Windows app";
+            items.Add((cl.Action, cl.Status, devLabel, dt));
         }
 
-        AuditEmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var item in items.Take(30))
+        var shown = items.Take(12).ToList();
+        AuditEmptyText.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        for (int i = 0; i < shown.Count; i++)
         {
-            var row = new Border
+            if (i > 0)
             {
-                Background = (Brush)Application.Current.Resources["CardBackgroundBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["BorderSubtleBrush"],
-                BorderThickness = new Thickness(1),
+                AuditContainer.Children.Add(new Border
+                {
+                    Height = 1,
+                    Margin = new Thickness(22, 0, 22, 0),
+                    Background = ThemeResourceHelper.GetBrush(this, "DividerLineBrush")
+                });
+            }
+
+            var item = shown[i];
+            var row = new Grid
+            {
+                Padding = new Thickness(22, 13, 22, 13),
+                ColumnSpacing = 12
+            };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            left.Children.Add(new TextBlock
+            {
+                Text = FormatActionTitle(item.Action),
+                FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                FontSize = 14,
+                Foreground = ThemeResourceHelper.GetBrush(this, "TextPrimaryBrush")
+            });
+            left.Children.Add(new TextBlock
+            {
+                Text = $"From {item.Source} · {item.Time:HH:mm}",
+                FontSize = 12.5,
+                Foreground = ThemeResourceHelper.GetBrush(this, "TextSecondaryBrush")
+            });
+
+            bool ok = string.Equals(item.Status, "success", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.Status, "done", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.Status, "completed", StringComparison.OrdinalIgnoreCase);
+
+            var badge = new Border
+            {
                 CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(14, 10, 14, 10)
-            };
-            var g = new Grid { ColumnSpacing = 12 };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var actBlock = new TextBlock
-            {
-                Text = item.Action,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                FontSize = 13,
-                Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"]
-            };
-            var detailBlock = new TextBlock
-            {
-                Text = item.Detail,
-                FontSize = 12,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = (Brush)Application.Current.Resources["TextSecondaryBrush"]
-            };
-            var metaBlock = new TextBlock
-            {
-                Text = $"{item.Status} · {item.Time:t}",
-                FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextSecondaryBrush"]
+                Padding = new Thickness(12, 5, 12, 5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = ThemeResourceHelper.GetBrush(this, ok ? "CardSubtleBrush" : "ErrorSoftSurfaceBrush"),
+                Child = new TextBlock
+                {
+                    Text = ok ? "✓ Done" : item.Status,
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = ThemeResourceHelper.GetBrush(this, ok ? "TextPrimaryBrush" : "StatusErrorBrush")
+                }
             };
 
-            Grid.SetColumn(actBlock, 0);
-            Grid.SetColumn(detailBlock, 1);
-            Grid.SetColumn(metaBlock, 2);
-            g.Children.Add(actBlock);
-            g.Children.Add(detailBlock);
-            g.Children.Add(metaBlock);
-            row.Child = g;
+            Grid.SetColumn(left, 0);
+            Grid.SetColumn(badge, 1);
+            row.Children.Add(left);
+            row.Children.Add(badge);
             AuditContainer.Children.Add(row);
+        }
+    }
+
+    private async void AddDevice_Click(object sender, RoutedEventArgs e)
+    {
+        var text = new TextBlock
+        {
+            Text = "To link another PC, install AIVA on that Windows computer and sign in with the same email account. It will appear here automatically.\n\nTo refresh this PC's connection right now, click Reconnect.",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 13.5
+        };
+        var dlg = new ContentDialog
+        {
+            Title = "Add or Reconnect Device",
+            Content = text,
+            PrimaryButtonText = "Reconnect This PC",
+            CloseButtonText = "Close",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot
+        };
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+        {
+            _agent?.Start();
+            await RefreshAsync();
         }
     }
 
     private async Task PromptRenameAsync(DeviceDto dev)
     {
         if (_api == null) return;
-        var box = new TextBox { Text = dev.Name, PlaceholderText = "Device name" };
+        var box = new TextBox
+        {
+            Text = dev.Name,
+            PlaceholderText = "Device name",
+            Style = (Style)Application.Current.Resources["AivaTextBoxStyle"]
+        };
         var dlg = new ContentDialog
         {
             Title = "Rename Device",
@@ -257,6 +484,38 @@ public sealed partial class DevicesView : UserControl
         }
     }
 
-    private void Reconnect_Click(object sender, RoutedEventArgs e) => _agent?.Start();
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshAsync();
+
+    private static string FormatPlatform(string platform) => (platform ?? "windows").Trim().ToLowerInvariant() switch
+    {
+        "android" => "Android",
+        "windows" => "Windows",
+        _ => platform ?? "Device"
+    };
+
+    private static string FormatActionTitle(string action) => (action ?? "").Trim().ToLowerInvariant() switch
+    {
+        "lock_screen" => "Lock",
+        "screenshot" => "Screenshot",
+        "sleep" => "Sleep",
+        "restart" => "Restart",
+        "shutdown" => "Shut down",
+        "open_app" => "Open App",
+        "open_url" => "Open URL",
+        "volume_set" => "Set Volume",
+        "volume_mute" => "Toggle Mute",
+        _ => string.IsNullOrWhiteSpace(action) ? "Command" : action.Replace('_', ' ')
+    };
+
+    private static string FormatRelativeTime(double epochSec)
+    {
+        var dt = DateTimeOffset.FromUnixTimeSeconds((long)epochSec).ToLocalTime();
+        var days = (DateTimeOffset.Now.Date - dt.Date).Days;
+        return days switch
+        {
+            0 => "today",
+            1 => "yesterday",
+            _ => dt.ToString("MMM d")
+        };
+    }
 }

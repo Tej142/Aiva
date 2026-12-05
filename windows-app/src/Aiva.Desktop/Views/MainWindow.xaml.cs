@@ -1,6 +1,7 @@
 using Aiva.Core.Models;
 using Aiva.Core.Security;
 using Aiva.Core.Services;
+using Aiva.Desktop.Helpers;
 using Aiva.Desktop.Services;
 using Aiva.Desktop.ViewModels;
 using Microsoft.UI;
@@ -60,7 +61,10 @@ public sealed partial class MainWindow : Window
         _hudPush = hudPush;
         _voiceAudio = voiceAudio;
         _wakeWord = wakeWord;
-        _chatVm = new ChatViewModel(apiClient, _voiceAudio, act => DispatcherQueue.TryEnqueue(() => act()));
+        _chatVm = new ChatViewModel(apiClient, _voiceAudio, act => DispatcherQueue.TryEnqueue(() => act()))
+        {
+            SpeakReplies = _configStore.Load().VoiceRepliesEnabled
+        };
 
         InitializeComponent();
 
@@ -72,13 +76,14 @@ public sealed partial class MainWindow : Window
             [AppSection.Automation] = NavAutomation,
             [AppSection.Devices] = NavDevices,
             [AppSection.Tools] = NavTools,
+            [AppSection.Discovery] = NavDiscovery,
             [AppSection.Settings] = NavSettings,
             [AppSection.Help] = NavHelp,
         };
         _navLabels =
         [
             NavTextHome, NavTextChat, NavTextProjects, NavTextAutomation,
-            NavTextDevices, NavTextTools, NavTextSettings, NavTextHelp
+            NavTextDevices, NavTextTools, NavTextDiscovery, NavTextSettings, NavTextHelp
         ];
 
         _executor = new WindowsCommandExecutor(
@@ -90,12 +95,16 @@ public sealed partial class MainWindow : Window
         _deviceAgent = new DeviceWebSocketAgent(_configStore, _tokenStore, _executor);
 
         ConfigureWindowAndTitleBar();
+        BrandTitleText.Text = AppVersionInfo.AppDisplayName;
         InitializeTrayAndHotkeys();
         ApplyThemePreference(_vm.ThemePreference);
         WireShellEvents();
         LoginPageView.Bind(_loginVm);
         ChatPageView.Bind(_chatVm);
-        DevicesPageView.Initialize(apiClient, _configStore, _deviceAgent);
+        ProjectsPageView.Initialize(apiClient);
+        AutomationPageView.Initialize(apiClient);
+        DevicesPageView.Initialize(apiClient, _configStore, _deviceAgent, ExecuteLocalQuickActionAsync);
+        DiscoveryPageView.Initialize(apiClient);
         SettingsPageView.Initialize(apiClient, _authSession, _configStore, _permissionsStore);
         HelpPageView.Initialize(updater);
         HelpPageView.RestartForUpdateRequested += (_, _) => DispatcherQueue.TryEnqueue(ShutdownApplication);
@@ -109,8 +118,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            var asmVer = typeof(MainWindow).Assembly.GetName().Version ?? new Version(1, 0, 0);
-            var res = await updater.CheckForUpdateAsync(asmVer);
+            var res = await updater.CheckForUpdateAsync(AppVersionInfo.VersionObject);
             if (res.UpdateAvailable && res.RemoteInfo != null)
             {
                 DispatcherQueue.TryEnqueue(() =>
@@ -144,7 +152,7 @@ public sealed partial class MainWindow : Window
 
         if (_appWindow != null)
         {
-            _appWindow.Title = "AIVA";
+            _appWindow.Title = AppVersionInfo.AppDisplayName;
             _appWindow.Resize(new SizeInt32(1240, 780));
             _appWindow.Closing += AppWindow_Closing;
             try
@@ -296,7 +304,10 @@ public sealed partial class MainWindow : Window
                 _hudPush.Start();
                 if (_configStore.Load().WakeWordEnabled) _wakeWord.Start();
                 _ = _chatVm.LoadHistoryAsync();
+                _ = ProjectsPageView.RefreshAsync();
+                _ = AutomationPageView.RefreshAsync();
                 _ = DevicesPageView.RefreshAsync();
+                _ = DiscoveryPageView.RefreshAsync();
                 _ = SettingsPageView.RefreshCloudAsync();
             }
         });
@@ -316,7 +327,10 @@ public sealed partial class MainWindow : Window
                 _hudPush.Start();
                 if (_configStore.Load().WakeWordEnabled) _wakeWord.Start();
                 _ = _chatVm.LoadHistoryAsync();
+                _ = ProjectsPageView.RefreshAsync();
+                _ = AutomationPageView.RefreshAsync();
                 _ = DevicesPageView.RefreshAsync();
+                _ = DiscoveryPageView.RefreshAsync();
                 _ = SettingsPageView.RefreshCloudAsync();
             }
             else if (args.State is AuthSessionState.SignedOut or AuthSessionState.Revoked)
@@ -421,11 +435,21 @@ public sealed partial class MainWindow : Window
         };
         HomePageView.DevicesRequested += (_, _) => _vm.NavigateTo(AppSection.Devices);
         HomePageView.HistoryRequested += (_, _) => _vm.NavigateTo(AppSection.Chat);
+        ProjectsPageView.OpenProjectInChatRequested += (_, prompt) => SendPromptInChat(prompt);
+        ProjectsPageView.OpenChatRequested += (_, _) =>
+        {
+            _showingLogin = false;
+            _vm.NavigateTo(AppSection.Chat);
+            SwitchToSection(AppSection.Chat);
+        };
+        ToolsPageView.ActionPromptSubmitted += (_, prompt) => SendPromptInChat(prompt);
+        DevicesPageView.RemoteActionPromptSubmitted += (_, prompt) => SendPromptInChat(prompt);
         _chatVm.HistorySummaryUpdated += (_, summary) => DispatcherQueue.TryEnqueue(() =>
             HomePageView.SetRecentSessionsSummary(summary));
         DevicesPageView.SummaryUpdated += (_, summary) => DispatcherQueue.TryEnqueue(() =>
             HomePageView.SetDeviceStatus(_vm.IsDeviceOnline, summary));
         SettingsPageView.ThemeChangedRequested += (_, pref) => DispatcherQueue.TryEnqueue(() => ApplyThemePreference(pref));
+        SettingsPageView.VoiceRepliesToggled += (_, enabled) => DispatcherQueue.TryEnqueue(() => _chatVm.SpeakReplies = enabled);
         SettingsPageView.WakeWordToggled += (_, enabled) =>
         {
             if (enabled && _authSession.State == AuthSessionState.Active) _wakeWord.Start();
@@ -444,9 +468,41 @@ public sealed partial class MainWindow : Window
         UserInitialsBlock.Text = _vm.UserInitials;
         UserNameBlock.Text = _vm.UserDisplayName;
         SidebarStatusText.Text = _vm.DeviceConnectionLabel;
-        var statusBrush = (Brush)Application.Current.Resources[_vm.IsDeviceOnline ? "StatusOnlineBrush" : "StatusOfflineBrush"];
+        var statusBrush = ThemeResourceHelper.GetBrush(ShellRoot, _vm.IsDeviceOnline ? "StatusOnlineBrush" : "StatusOfflineBrush");
         SidebarStatusDot.Fill = statusBrush;
+        SettingsPageView.UpdateDeviceStatus(_vm.IsDeviceOnline);
         HomePageView.SetDeviceStatus(_vm.IsDeviceOnline, _vm.IsDeviceOnline ? "This PC is connected to AIVA" : "No active device connection yet");
+    }
+
+    private void SendPromptInChat(string prompt)
+    {
+        _showingLogin = false;
+        _vm.NavigateTo(AppSection.Chat);
+        SwitchToSection(AppSection.Chat);
+        _ = _chatVm.SendTextAsync(prompt);
+    }
+
+    private async Task<CommandExecutionResult> ExecuteLocalQuickActionAsync(string action)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        using var doc = System.Text.Json.JsonDocument.Parse("{}");
+        var result = await _executor.ExecuteAsync(action, doc.RootElement);
+        sw.Stop();
+        var msg = result.Output.TryGetValue("message", out var m) && m != null ? (m.ToString() ?? "") : "";
+        _deviceAgent.RecentActivity.Insert(0, new LocalActivityEntry
+        {
+            CommandId = Guid.NewGuid().ToString("N")[..8],
+            Action = action,
+            ParamsSummary = "{}",
+            Status = result.Status,
+            Message = msg,
+            LatencyMs = sw.ElapsedMilliseconds
+        });
+        while (_deviceAgent.RecentActivity.Count > 100)
+        {
+            _deviceAgent.RecentActivity.RemoveAt(_deviceAgent.RecentActivity.Count - 1);
+        }
+        return result;
     }
 
     public void ApplyThemePreference(ThemePreference preference)
@@ -464,6 +520,8 @@ public sealed partial class MainWindow : Window
 
         _vm.IsDarkTheme = isDark;
         ThemeIcon.Glyph = isDark ? "\uE708" : "\uE706";
+        BrandLogoImage.Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(
+            new Uri($"ms-appx:///Assets/Images/aiva-mark{(isDark ? "-dark" : "")}.svg"));
         HomePageView.UpdateArtworkTheme(isDark);
         ChatPageView.UpdateBannerArtwork(isDark);
         UpdateTitleBarCaptionColors();
@@ -478,8 +536,8 @@ public sealed partial class MainWindow : Window
         tb.ButtonInactiveBackgroundColor = Colors.Transparent;
 
         bool dark = _vm.IsDarkTheme;
-        var ink = dark ? Windows.UI.Color.FromArgb(255, 245, 236, 231) : Windows.UI.Color.FromArgb(255, 58, 42, 37);
-        var hoverBg = dark ? Windows.UI.Color.FromArgb(40, 255, 255, 255) : Windows.UI.Color.FromArgb(24, 58, 42, 37);
+        var ink = ThemeResourceHelper.GetColor(ShellRoot, "TextPrimaryBrush");
+        var hoverBg = ThemeResourceHelper.GetColor(ShellRoot, "CardHoverBackgroundBrush");
         tb.ButtonForegroundColor = ink;
         tb.ButtonHoverForegroundColor = ink;
         tb.ButtonHoverBackgroundColor = hoverBg;
@@ -490,20 +548,30 @@ public sealed partial class MainWindow : Window
     {
         HomePageView.Visibility = !_showingLogin && section == AppSection.Home ? Visibility.Visible : Visibility.Collapsed;
         ChatPageView.Visibility = !_showingLogin && section == AppSection.Chat ? Visibility.Visible : Visibility.Collapsed;
+        ProjectsPageView.Visibility = !_showingLogin && section == AppSection.Projects ? Visibility.Visible : Visibility.Collapsed;
+        AutomationPageView.Visibility = !_showingLogin && section == AppSection.Automation ? Visibility.Visible : Visibility.Collapsed;
         DevicesPageView.Visibility = !_showingLogin && section == AppSection.Devices ? Visibility.Visible : Visibility.Collapsed;
+        ToolsPageView.Visibility = !_showingLogin && section == AppSection.Tools ? Visibility.Visible : Visibility.Collapsed;
+        DiscoveryPageView.Visibility = !_showingLogin && section == AppSection.Discovery ? Visibility.Visible : Visibility.Collapsed;
         SettingsPageView.Visibility = !_showingLogin && section == AppSection.Settings ? Visibility.Visible : Visibility.Collapsed;
         HelpPageView.Visibility = !_showingLogin && section == AppSection.Help ? Visibility.Visible : Visibility.Collapsed;
         LoginPageView.Visibility = _showingLogin ? Visibility.Visible : Visibility.Collapsed;
 
-        bool isComingSoon = !_showingLogin && section is AppSection.Projects or AppSection.Automation or AppSection.Tools;
-        ComingSoonPageView.Visibility = isComingSoon ? Visibility.Visible : Visibility.Collapsed;
-        if (isComingSoon)
+        if (!_showingLogin && section == AppSection.Projects)
         {
-            ComingSoonPageView.SetContent(_vm.ComingSoonTitle, _vm.ComingSoonSubtitle);
+            _ = ProjectsPageView.RefreshAsync();
+        }
+        else if (!_showingLogin && section == AppSection.Automation)
+        {
+            _ = AutomationPageView.RefreshAsync();
         }
         else if (!_showingLogin && section == AppSection.Devices)
         {
             _ = DevicesPageView.RefreshAsync();
+        }
+        else if (!_showingLogin && section == AppSection.Discovery)
+        {
+            _ = DiscoveryPageView.RefreshAsync();
         }
         else if (!_showingLogin && section == AppSection.Settings)
         {
@@ -515,7 +583,7 @@ public sealed partial class MainWindow : Window
 
     private void HighlightActiveNav(AppSection active)
     {
-        var activeBrush = (Brush)Application.Current.Resources["NavActiveBgBrush"];
+        var activeBrush = ThemeResourceHelper.GetBrush(ShellRoot, "NavActiveBgBrush");
         var transparent = new SolidColorBrush(Colors.Transparent);
 
         foreach (var (sec, btn) in _navButtons)
@@ -543,6 +611,13 @@ public sealed partial class MainWindow : Window
             BrandTextPanel.Visibility = textVis;
             UserInfoPanel.Visibility = textVis;
             UserChevron.Visibility = textVis;
+            UserCardButton.Padding = compact ? new Thickness(0) : new Thickness(8);
+            UserCardButton.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+            foreach (var btn in _navButtons.Values)
+            {
+                btn.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+                btn.Padding = compact ? new Thickness(0) : new Thickness(12, 0, 12, 0);
+            }
             foreach (var lbl in _navLabels)
             {
                 lbl.Visibility = textVis;

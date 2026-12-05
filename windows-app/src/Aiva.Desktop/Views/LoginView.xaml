@@ -14,7 +14,7 @@
                 <StackPanel Spacing="16">
                     <!-- Header -->
                     <StackPanel Spacing="6" HorizontalAlignment="Center">
-                        <Image Source="ms-appx:///Assets/Images/aiva-mark.svg" Width="38" Height="38" HorizontalAlignment="Center" />
+                        <Image x:Name="LoginLogoImage" Source="ms-appx:///Assets/Images/aiva-mark.svg" Width="38" Height="38" HorizontalAlignment="Center" />
                         <TextBlock
                             Text="AIVA"
                             FontFamily="{StaticResource AivaDisplayFont}"
@@ -60,29 +60,29 @@
 
                     <!-- STAGE 1: Email / Register -->
                     <StackPanel x:Name="EmailStagePanel" Spacing="12">
-                        <Grid Background="{ThemeResource CardSubtleBrush}" CornerRadius="999" Padding="4" ColumnSpacing="4">
+                        <Grid Background="{ThemeResource CardSubtleBrush}" CornerRadius="22" Padding="4" ColumnSpacing="4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="TabSignIn" Grid.Column="0" Content="Sign In" HorizontalAlignment="Stretch" CornerRadius="999" MinHeight="38" BorderThickness="0" Click="TabSignIn_Click" />
-                            <Button x:Name="TabRegister" Grid.Column="1" Content="Create Account" HorizontalAlignment="Stretch" CornerRadius="999" MinHeight="38" BorderThickness="0" Click="TabRegister_Click" />
+                            <Button x:Name="TabSignIn" Grid.Column="0" Style="{StaticResource SegmentedTabButtonStyle}" Content="Sign In" Click="TabSignIn_Click" />
+                            <Button x:Name="TabRegister" Grid.Column="1" Style="{StaticResource SegmentedTabButtonStyle}" Content="Create Account" Click="TabRegister_Click" />
                         </Grid>
 
                         <StackPanel x:Name="NameFieldPanel" Spacing="6" Visibility="Collapsed">
                             <TextBlock Text="Your Name" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
-                            <TextBox x:Name="NameBox" PlaceholderText="Enter your name" CornerRadius="10" Padding="12,9" />
+                            <TextBox x:Name="NameBox" Style="{StaticResource AivaTextBoxStyle}" PlaceholderText="Enter your name" />
                         </StackPanel>
 
                         <StackPanel Spacing="6">
                             <TextBlock Text="Email Address" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
-                            <TextBox x:Name="EmailBox" PlaceholderText="you@example.com" InputScope="EmailSmtpAddress" CornerRadius="10" Padding="12,9" KeyDown="EmailBox_KeyDown" />
+                            <TextBox x:Name="EmailBox" Style="{StaticResource AivaTextBoxStyle}" PlaceholderText="you@example.com" InputScope="EmailSmtpAddress" KeyDown="EmailBox_KeyDown" />
                         </StackPanel>
 
-                        <Expander Header="Server Connection" IsExpanded="False" HorizontalAlignment="Stretch">
+                        <Expander Header="Server Connection" IsExpanded="False" HorizontalAlignment="Stretch" CornerRadius="12">
                             <StackPanel Spacing="6" Margin="0,6,0,0">
                                 <TextBlock Text="Cloud Server URL (HTTPS)" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
-                                <TextBox x:Name="ServerUrlBox" PlaceholderText="https://aivaserve.duckdns.org" CornerRadius="10" />
+                                <TextBox x:Name="ServerUrlBox" Style="{StaticResource AivaTextBoxStyle}" PlaceholderText="https://aivaserve.duckdns.org" />
                             </StackPanel>
                         </Expander>
 
@@ -102,14 +102,14 @@
                             <TextBlock Text="6-Digit Verification Code" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
                             <TextBox
                                 x:Name="OtpBox"
+                                Style="{StaticResource AivaTextBoxStyle}"
+                                Height="48"
                                 MaxLength="6"
                                 PlaceholderText="000000"
                                 InputScope="Number"
                                 FontSize="20"
                                 CharacterSpacing="260"
                                 TextAlignment="Center"
-                                CornerRadius="10"
-                                Padding="12,10"
                                 KeyDown="OtpBox_KeyDown" />
                         </StackPanel>
 
@@ -125,8 +125,8 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="BackEmailButton" Content="Change email" Background="Transparent" BorderThickness="0" Padding="6" Foreground="{ThemeResource TextSecondaryBrush}" Click="BackEmailButton_Click" />
-                            <Button x:Name="ResendOtpButton" Grid.Column="1" Content="Resend code" Background="Transparent" BorderThickness="0" Padding="6" Foreground="{ThemeResource AccentBrownBrush}" Click="ResendOtpButton_Click" />
+                            <Button x:Name="BackEmailButton" Style="{StaticResource GhostPillButtonStyle}" Content="Change email" Click="BackEmailButton_Click" />
+                            <Button x:Name="ResendOtpButton" Grid.Column="1" Style="{StaticResource GhostPillButtonStyle}" Content="Resend code" Foreground="{ThemeResource AccentBrownBrush}" Click="ResendOtpButton_Click" />
                         </Grid>
                     </StackPanel>
 

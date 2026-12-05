@@ -29,9 +29,9 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Image Source="ms-appx:///Assets/Images/aiva-mark.svg" Width="28" Height="28" VerticalAlignment="Center" />
+                    <Image x:Name="BrandLogoImage" Source="ms-appx:///Assets/Images/aiva-mark.svg" Width="28" Height="28" VerticalAlignment="Center" />
                     <StackPanel x:Name="BrandTextPanel" Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                        <TextBlock Text="AIVA" FontFamily="{StaticResource AivaSansFont}" FontWeight="Bold" FontSize="15.5" CharacterSpacing="80" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <TextBlock x:Name="BrandTitleText" Text="AIVA 2.0" FontFamily="{StaticResource AivaSansFont}" FontWeight="Bold" FontSize="15.5" CharacterSpacing="80" Foreground="{ThemeResource TextPrimaryBrush}" />
                         <TextBlock Text="AI Work Assistant" FontFamily="{StaticResource AivaSansFont}" FontSize="11" FontWeight="Medium" Foreground="{ThemeResource TextSecondaryBrush}" />
                     </StackPanel>
                 </Grid>
@@ -39,58 +39,65 @@
                 <!-- Sidebar Navigation List -->
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Spacing="4">
-                        <Button x:Name="NavHome" Click="NavButton_Click" Tag="Home" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" CornerRadius="12" BorderThickness="0" Background="Transparent" ToolTipService.ToolTip="Home">
+                        <Button x:Name="NavHome" Style="{StaticResource SidebarNavButtonStyle}" Click="NavButton_Click" Tag="Home" ToolTipService.ToolTip="Home">
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <FontIcon Glyph="&#xE80F;" FontSize="16" Foreground="{ThemeResource TextPrimaryBrush}" />
                                 <TextBlock x:Name="NavTextHome" Text="Home" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" />
                             </StackPanel>
                         </Button>
 
-                        <Button x:Name="NavChat" Click="NavButton_Click" Tag="Chat" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" CornerRadius="12" BorderThickness="0" Background="Transparent" ToolTipService.ToolTip="Chat">
+                        <Button x:Name="NavChat" Style="{StaticResource SidebarNavButtonStyle}" Click="NavButton_Click" Tag="Chat" ToolTipService.ToolTip="Chat">
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <FontIcon Glyph="&#xE8BD;" FontSize="16" Foreground="{ThemeResource TextPrimaryBrush}" />
                                 <TextBlock x:Name="NavTextChat" Text="Chat" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" />
                             </StackPanel>
                         </Button>
 
-                        <Button x:Name="NavProjects" Click="NavButton_Click" Tag="Projects" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" CornerRadius="12" BorderThickness="0" Background="Transparent" ToolTipService.ToolTip="Projects">
+                        <Button x:Name="NavProjects" Style="{StaticResource SidebarNavButtonStyle}" Click="NavButton_Click" Tag="Projects" ToolTipService.ToolTip="Projects">
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <FontIcon Glyph="&#xE8B7;" FontSize="16" Foreground="{ThemeResource TextPrimaryBrush}" />
                                 <TextBlock x:Name="NavTextProjects" Text="Projects" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" />
                             </StackPanel>
                         </Button>
 
-                        <Button x:Name="NavAutomation" Click="NavButton_Click" Tag="Automation" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" CornerRadius="12" BorderThickness="0" Background="Transparent" ToolTipService.ToolTip="Automation">
+                        <Button x:Name="NavAutomation" Style="{StaticResource SidebarNavButtonStyle}" Click="NavButton_Click" Tag="Automation" ToolTipService.ToolTip="Automation">
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <FontIcon Glyph="&#xE81E;" FontSize="16" Foreground="{ThemeResource TextPrimaryBrush}" />
                                 <TextBlock x:Name="NavTextAutomation" Text="Automation" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" />
                             </StackPanel>
                         </Button>
 
-                        <Button x:Name="NavDevices" Click="NavButton_Click" Tag="Devices" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" CornerRadius="12" BorderThickness="0" Background="Transparent" ToolTipService.ToolTip="Devices">
+                        <Button x:Name="NavDevices" Style="{StaticResource SidebarNavButtonStyle}" Click="NavButton_Click" Tag="Devices" ToolTipService.ToolTip="Devices">
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <FontIcon Glyph="&#xE7F8;" FontSize="16" Foreground="{ThemeResource TextPrimaryBrush}" />
                                 <TextBlock x:Name="NavTextDevices" Text="Devices" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" />
                             </StackPanel>
                         </Button>
 
-                        <Button x:Name="NavTools" Click="NavButton_Click" Tag="Tools" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" CornerRadius="12" BorderThickness="0" Background="Transparent" ToolTipService.ToolTip="Tools">
+                        <Button x:Name="NavTools" Style="{StaticResource SidebarNavButtonStyle}" Click="NavButton_Click" Tag="Tools" ToolTipService.ToolTip="Tools">
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <FontIcon Glyph="&#xE8A9;" FontSize="16" Foreground="{ThemeResource TextPrimaryBrush}" />
                                 <TextBlock x:Name="NavTextTools" Text="Tools" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" />
                             </StackPanel>
                         </Button>
 
+                        <Button x:Name="NavDiscovery" Style="{StaticResource SidebarNavButtonStyle}" Click="NavButton_Click" Tag="Discovery" ToolTipService.ToolTip="Discovery">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <FontIcon Glyph="&#xE774;" FontSize="16" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="NavTextDiscovery" Text="Discovery" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </StackPanel>
+                        </Button>
+
                         <Border Height="1" Margin="8,10" Background="{ThemeResource BorderSubtleBrush}" />
 
-                        <Button x:Name="NavSettings" Click="NavButton_Click" Tag="Settings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" CornerRadius="12" BorderThickness="0" Background="Transparent" ToolTipService.ToolTip="Settings">
+                        <Button x:Name="NavSettings" Style="{StaticResource SidebarNavButtonStyle}" Click="NavButton_Click" Tag="Settings" ToolTipService.ToolTip="Settings">
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="{ThemeResource TextPrimaryBrush}" />
                                 <TextBlock x:Name="NavTextSettings" Text="Settings" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" />
                             </StackPanel>
                         </Button>
 
-                        <Button x:Name="NavHelp" Click="NavButton_Click" Tag="Help" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" CornerRadius="12" BorderThickness="0" Background="Transparent" ToolTipService.ToolTip="Help">
+                        <Button x:Name="NavHelp" Style="{StaticResource SidebarNavButtonStyle}" Click="NavButton_Click" Tag="Help" ToolTipService.ToolTip="Help">
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <FontIcon Glyph="&#xE897;" FontSize="16" Foreground="{ThemeResource TextPrimaryBrush}" />
                                 <TextBlock x:Name="NavTextHelp" Text="Help" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" />
@@ -103,13 +110,12 @@
                 <Button
                     x:Name="UserCardButton"
                     Grid.Row="2"
-                    Click="UserCardButton_Click"
-                    HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch"
-                    Padding="8"
+                    Style="{StaticResource SidebarNavButtonStyle}"
+                    Height="52"
                     CornerRadius="12"
-                    Background="Transparent"
-                    BorderThickness="0"
+                    Padding="8"
+                    HorizontalContentAlignment="Stretch"
+                    Click="UserCardButton_Click"
                     ToolTipService.ToolTip="Account &amp; Workspace">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
@@ -118,7 +124,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <Border Width="34" Height="34" CornerRadius="999" Background="{ThemeResource AccentBrownBrush}">
+                        <Border Width="34" Height="34" CornerRadius="17" Background="{ThemeResource AccentBrownBrush}">
                             <TextBlock x:Name="UserInitialsBlock" Text="A" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource AccentForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
 
@@ -158,11 +164,7 @@
                     <!-- Notifications Bell with Unread Dot -->
                     <Button
                         x:Name="NotificationsButton"
-                        Width="38" Height="38"
-                        CornerRadius="999"
-                        Padding="0"
-                        Background="Transparent"
-                        BorderThickness="0"
+                        Style="{StaticResource TitleBarIconButtonStyle}"
                         ToolTipService.ToolTip="Notifications"
                         AutomationProperties.Name="Notifications">
                         <Grid>
@@ -201,11 +203,7 @@
                     <!-- Light / Dark Theme Toggle (Sun / Moon) -->
                     <Button
                         x:Name="ThemeToggleButton"
-                        Width="38" Height="38"
-                        CornerRadius="999"
-                        Padding="0"
-                        Background="Transparent"
-                        BorderThickness="0"
+                        Style="{StaticResource TitleBarIconButtonStyle}"
                         ToolTipService.ToolTip="Toggle light / dark theme"
                         AutomationProperties.Name="Toggle theme"
                         Click="ThemeToggleButton_Click">
@@ -215,11 +213,7 @@
                     <!-- Fullscreen Toggle -->
                     <Button
                         x:Name="FullscreenButton"
-                        Width="38" Height="38"
-                        CornerRadius="999"
-                        Padding="0"
-                        Background="Transparent"
-                        BorderThickness="0"
+                        Style="{StaticResource TitleBarIconButtonStyle}"
                         ToolTipService.ToolTip="Toggle fullscreen"
                         AutomationProperties.Name="Toggle fullscreen"
                         Click="FullscreenButton_Click">
@@ -232,10 +226,13 @@
             <Grid Grid.Row="1">
                 <views:HomeView x:Name="HomePageView" Visibility="Visible" />
                 <views:ChatView x:Name="ChatPageView" Visibility="Collapsed" />
+                <views:ProjectsView x:Name="ProjectsPageView" Visibility="Collapsed" />
+                <views:AutomationView x:Name="AutomationPageView" Visibility="Collapsed" />
                 <views:DevicesView x:Name="DevicesPageView" Visibility="Collapsed" />
+                <views:ToolsView x:Name="ToolsPageView" Visibility="Collapsed" />
+                <views:DiscoveryView x:Name="DiscoveryPageView" Visibility="Collapsed" />
                 <views:SettingsView x:Name="SettingsPageView" Visibility="Collapsed" />
                 <views:HelpView x:Name="HelpPageView" Visibility="Collapsed" />
-                <views:ComingSoonView x:Name="ComingSoonPageView" Visibility="Collapsed" />
                 <views:LoginView x:Name="LoginPageView" Visibility="Collapsed" />
             </Grid>
         </Grid>

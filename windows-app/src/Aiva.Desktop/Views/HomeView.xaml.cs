@@ -1,3 +1,4 @@
+using Aiva.Desktop.Helpers;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -22,9 +23,23 @@ public sealed partial class HomeView : UserControl
     public HomeView()
     {
         InitializeComponent();
+        HeroVersionBadge.Text = AppVersionInfo.ShortVersion;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        ActualThemeChanged += (_, _) => UpdateCommandBarFocusVisual(_isInputFocused);
     }
+
+    private bool _isInputFocused;
+
+    private void UpdateCommandBarFocusVisual(bool focused)
+    {
+        _isInputFocused = focused;
+        CommandBarBorder.BorderBrush = ThemeResourceHelper.GetBrush(this, focused ? "AccentBrownBrush" : "StrongBorderBrush");
+        CommandBarBorder.BorderThickness = new Thickness(focused ? 1.5 : 1);
+    }
+
+    private void CommandInputBox_GotFocus(object sender, RoutedEventArgs e) => UpdateCommandBarFocusVisual(true);
+    private void CommandInputBox_LostFocus(object sender, RoutedEventArgs e) => UpdateCommandBarFocusVisual(false);
 
     public void UpdateArtworkTheme(bool isDark)
     {
@@ -33,12 +48,17 @@ public sealed partial class HomeView : UserControl
         FujiImage.Source = new SvgImageSource(new Uri($"ms-appx:///Assets/Images/hero-fuji{suffix}.svg"));
         CloudsImage.Source = new SvgImageSource(new Uri($"ms-appx:///Assets/Images/hero-clouds{suffix}.svg"));
         FrontHillsImage.Source = new SvgImageSource(new Uri($"ms-appx:///Assets/Images/hero-hills-front{suffix}.svg"));
+        var waveUri = new Uri($"ms-appx:///Assets/Images/wave-corner{suffix}.svg");
+        WaveBg0.Source = new SvgImageSource(waveUri);
+        WaveBg1.Source = new SvgImageSource(waveUri);
+        WaveBg2.Source = new SvgImageSource(waveUri);
+        WaveBg3.Source = new SvgImageSource(waveUri);
     }
 
     public void SetDeviceStatus(bool isOnline, string summaryText)
     {
         DeviceStatusWord.Text = isOnline ? "Online" : "Offline";
-        DeviceStatusDot.Fill = (Brush)Application.Current.Resources[isOnline ? "StatusOnlineBrush" : "StatusOfflineBrush"];
+        DeviceStatusDot.Fill = ThemeResourceHelper.GetBrush(this, isOnline ? "StatusOnlineBrush" : "StatusOfflineBrush");
         ConnectedDevicesSummary.Text = summaryText;
     }
 

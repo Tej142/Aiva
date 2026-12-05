@@ -9,6 +9,7 @@ public enum AppSection
     Automation,
     Devices,
     Tools,
+    Discovery,
     Memory,
     Settings,
     Help

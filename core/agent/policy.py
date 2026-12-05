@@ -91,6 +91,8 @@ _TURN_ORIGIN_EXPLICIT_TOOLS = frozenset({
     "file_access",
     "browser_actions",
     "create_reminder",
+    "discovery_set",
+    "discovery_run_now",
 })
 
 _TAINT_PROTECTED_ACTION_TOOLS = frozenset({

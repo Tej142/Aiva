@@ -14,7 +14,20 @@ public sealed partial class ChatBubbleItem : ObservableObject
     private string _text = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMetaLine))]
     private string _metaLine = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTools))]
+    private string _toolsSummary = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSources))]
+    private string _sourcesSummary = "";
+
+    public bool HasMetaLine => !string.IsNullOrWhiteSpace(MetaLine);
+    public bool HasTools => !string.IsNullOrWhiteSpace(ToolsSummary);
+    public bool HasSources => !string.IsNullOrWhiteSpace(SourcesSummary);
 
     public List<ChatSourceDto> Sources { get; set; } = [];
     public List<string> Tools { get; set; } = [];
@@ -80,11 +93,15 @@ public sealed partial class ChatViewModel : ObservableObject
         Messages.Clear();
         foreach (var h in res.Data)
         {
+            var isUser = h.Role.Equals("user", StringComparison.OrdinalIgnoreCase);
+            var channel = string.IsNullOrWhiteSpace(h.Channel) || h.Channel.Equals("hud", StringComparison.OrdinalIgnoreCase)
+                ? ""
+                : h.Channel;
             Messages.Add(new ChatBubbleItem
             {
-                IsUser = h.Role.Equals("user", StringComparison.OrdinalIgnoreCase),
+                IsUser = isUser,
                 Text = h.Message,
-                MetaLine = h.Channel
+                MetaLine = channel
             });
         }
 
@@ -108,7 +125,7 @@ public sealed partial class ChatViewModel : ObservableObject
         if (overrideText == null) InputText = "";
 
         _audio.StopSpeaking();
-        Messages.Add(new ChatBubbleItem { IsUser = true, Text = prompt, MetaLine = "You" });
+        Messages.Add(new ChatBubbleItem { IsUser = true, Text = prompt, MetaLine = "" });
 
         var assistant = new ChatBubbleItem { IsUser = false, Text = "", MetaLine = "Thinking..." };
         Messages.Add(assistant);
@@ -139,7 +156,9 @@ public sealed partial class ChatViewModel : ObservableObject
                             {
                                 assistant.Tools.Add(evt.ToolName);
                             }
-                            StatusPillText = $"Running {evt.ToolName}...";
+                            var friendlyTool = FormatFriendlyToolStatus(evt.ToolName);
+                            StatusPillText = friendlyTool;
+                            assistant.MetaLine = friendlyTool;
                             break;
                         case "delta":
                             accumulated.Append(evt.Delta);
@@ -164,9 +183,11 @@ public sealed partial class ChatViewModel : ObservableObject
                                 }
                                 assistant.Sources = evt.Final.Sources ?? [];
                                 assistant.Tools = evt.Final.Tools ?? assistant.Tools;
-                                assistant.MetaLine = assistant.Tools.Count > 0
-                                    ? string.Join(" · ", assistant.Tools)
-                                    : $"Tier {evt.Final.Tier}";
+                                assistant.ToolsSummary = "";
+                                assistant.SourcesSummary = assistant.Sources.Count > 0
+                                    ? string.Join(" · ", assistant.Sources.Select(s => string.IsNullOrWhiteSpace(s.Title) ? s.Url : s.Title).Take(3))
+                                    : "";
+                                assistant.MetaLine = "";
                             }
                             var snippet = assistant.Text.Length > 48 ? assistant.Text[..48] + "..." : assistant.Text;
                             HistorySummaryUpdated?.Invoke(this, string.IsNullOrEmpty(snippet) ? "Active chat" : snippet);
@@ -263,4 +284,19 @@ public sealed partial class ChatViewModel : ObservableObject
         await _api.ClearHistoryAsync();
         HistorySummaryUpdated?.Invoke(this, "No recent conversations");
     }
+
+    private static string FormatFriendlyToolStatus(string? toolName) => (toolName ?? "").Trim().ToLowerInvariant() switch
+    {
+        "web_research" => "Searching the web...",
+        "browser_actions" => "Browsing...",
+        "file_access" => "Checking files...",
+        "whatsapp_read" or "whatsapp_search" or "whatsapp_inbox_status" => "Checking WhatsApp...",
+        "whatsapp_send" or "whatsapp_lookup_contact" => "Preparing WhatsApp...",
+        "recall" or "create_reminder" => "Checking memory...",
+        "screenshot" => "Capturing screen...",
+        "open_apps_urls" => "Opening...",
+        "media_volume" => "Adjusting audio...",
+        "power_control" => "Running device command...",
+        _ => "Thinking..."
+    };
 }

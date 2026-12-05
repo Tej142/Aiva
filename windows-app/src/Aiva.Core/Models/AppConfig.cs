@@ -14,7 +14,8 @@ public sealed class AppConfig
     public bool StartWithWindows { get; set; } = false;
     public bool RunInBackground { get; set; } = true;
     public bool WakeWordEnabled { get; set; } = true;
-    public ThemePreference ThemePreference { get; set; } = ThemePreference.System;
+    public bool VoiceRepliesEnabled { get; set; } = true;
+    public ThemePreference ThemePreference { get; set; } = ThemePreference.Light;
     public string VoicePttHotkey { get; set; } = "Ctrl+Space";
 
     /// <summary>Normalize and validate server URL, enforcing HTTPS for remote endpoints.</summary>

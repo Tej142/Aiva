@@ -38,6 +38,10 @@ public interface IAivaApiClient
     Task<ApiCallResult<ApiStatusMessage>> ForgetAllMemoriesAsync(CancellationToken ct = default);
     Task<ApiCallResult<MemorySettingsDto>> UpdateMemorySettingsAsync(MemorySettingsDto settings, CancellationToken ct = default);
     Task<ApiCallResult<string>> ExportMemoriesRawJsonAsync(CancellationToken ct = default);
+    Task<ApiCallResult<List<ReminderDto>>> GetRemindersAsync(string? status = null, CancellationToken ct = default);
+    Task<ApiCallResult<ReminderDto>> CreateReminderAsync(string text, double dueAtEpochSeconds, string? recurrence = null, CancellationToken ct = default);
+    Task<ApiCallResult<ReminderDto>> UpdateReminderAsync(string reminderId, string? status = null, string? text = null, double? dueAt = null, CancellationToken ct = default);
+    Task<ApiCallResult<ApiStatusMessage>> DeleteReminderAsync(string reminderId, CancellationToken ct = default);
     Task<ApiCallResult<WhatsAppOverviewDto>> GetWhatsAppStatusAsync(CancellationToken ct = default);
     Task<ApiCallResult<WhatsAppLinkStartResult>> StartWhatsAppLinkAsync(string phone, CancellationToken ct = default);
     Task<ApiCallResult<ApiStatusMessage>> VerifyOutboundWhatsAppAsync(string code, CancellationToken ct = default);
@@ -46,6 +50,16 @@ public interface IAivaApiClient
     Task<ApiCallResult<List<WhatsAppContactDto>>> GetWhatsAppContactsAsync(CancellationToken ct = default);
     Task<ApiCallResult<ApiStatusMessage>> AddWhatsAppContactAsync(string displayName, string phone, string aliasesCsv, CancellationToken ct = default);
     Task<ApiCallResult<ApiStatusMessage>> DeleteWhatsAppContactAsync(string contactId, CancellationToken ct = default);
+    Task<ApiCallResult<DiscoveryStatusDto>> GetDiscoveryStatusAsync(CancellationToken ct = default);
+    Task<ApiCallResult<DiscoveryStatusDto>> ToggleDiscoveryAsync(bool enabled, CancellationToken ct = default);
+    Task<ApiCallResult<DiscoveryRunDto>> RunDiscoveryNowAsync(string? topic = null, CancellationToken ct = default);
+    Task<ApiCallResult<List<DiscoveryItemDto>>> GetDiscoveryItemsAsync(string? status = null, string? kind = null, string? query = null, CancellationToken ct = default);
+    Task<ApiCallResult<DiscoveryItemDto>> PatchDiscoveryItemAsync(string itemId, string? action = null, string? status = null, bool? pinned = null, CancellationToken ct = default);
+    Task<ApiCallResult<ApiStatusMessage>> DeleteDiscoveryItemAsync(string itemId, CancellationToken ct = default);
+    Task<ApiCallResult<List<DiscoveryTopicDto>>> GetDiscoveryTopicsAsync(CancellationToken ct = default);
+    Task<ApiCallResult<DiscoveryTopicDto>> AddDiscoveryTopicAsync(string topic, int priority = 60, CancellationToken ct = default);
+    Task<ApiCallResult<ApiStatusMessage>> DeleteDiscoveryTopicAsync(string topicId, CancellationToken ct = default);
+    Task<ApiCallResult<List<DiscoveryRunDto>>> GetDiscoveryRunsAsync(int limit = 30, CancellationToken ct = default);
 }
 
 public sealed partial class AivaApiClient : IAivaApiClient

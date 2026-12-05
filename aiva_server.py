@@ -52,6 +52,8 @@ device_channel = DeviceChannel(db, device_manager)
 
 _fallback_memory_engine = None
 _memory_engine_lock = threading.RLock()
+_fallback_discovery_store = None
+_discovery_store_lock = threading.RLock()
 _hud_ws_clients = {}
 _hud_ws_lock = threading.RLock()
 _gate_cache: Dict[str, Tuple[int, float, Optional[Dict[str, Any]]]] = {}
@@ -157,6 +159,18 @@ def _get_memory_engine() -> MemoryEngine:
         if _fallback_memory_engine is None or _fallback_memory_engine.db is not db:
             _fallback_memory_engine = MemoryEngine(db=db, start_worker=False)
         return _fallback_memory_engine
+
+
+def _get_discovery_store():
+    """Return active kernel's DiscoveryStore or a lazily cached store bound to current `db`."""
+    global _fallback_discovery_store
+    if kernel and getattr(kernel, "discovery_store", None) and kernel.discovery_store.db is db:
+        return kernel.discovery_store
+    with _discovery_store_lock:
+        if _fallback_discovery_store is None or _fallback_discovery_store.db is not db:
+            from core.discovery.store import DiscoveryStore
+            _fallback_discovery_store = DiscoveryStore(db)
+        return _fallback_discovery_store
 
 
 def _get_telemetry_recorder() -> TelemetryRecorder:
@@ -291,8 +305,13 @@ def _enforce_verification_gate():
         return None
     if path.startswith("/internal/"):
         return None
-    # Static HUD asset routes (/<path:filename>) do not begin with /api/, /ws/, /command
-    if not path.startswith("/api/") and not path.startswith("/ws/") and path not in ("/command", "/alexa"):
+    # Static HUD asset routes (/<path:filename>) do not begin with /api/, /discovery/, /ws/, /command
+    if (
+        not path.startswith("/api/")
+        and not path.startswith("/discovery/")
+        and not path.startswith("/ws/")
+        and path not in ("/command", "/alexa")
+    ):
         return None
 
     user = get_authenticated_user()
@@ -699,6 +718,8 @@ def api_chat():
 
     if kernel and hasattr(kernel, "set_active_user"):
         kernel.set_active_user(auth_user["id"])
+    if kernel and getattr(kernel, "discovery_scheduler", None):
+        kernel.discovery_scheduler.note_interactive_activity()
 
     t0 = time.perf_counter()
     log_agent("http_chat", 0.0, "start", channel="hud")
@@ -793,6 +814,8 @@ def api_chat_stream():
 
     if kernel and hasattr(kernel, "set_active_user"):
         kernel.set_active_user(auth_user["id"])
+    if kernel and getattr(kernel, "discovery_scheduler", None):
+        kernel.discovery_scheduler.note_interactive_activity()
 
     uid = auth_user["id"]
     session_id = str(data.get("session_id") or "default")
@@ -1529,6 +1552,194 @@ def api_memory_settings(user):
         settings = engine.update_settings(uid, patch)
         return jsonify({"status": "success", "settings": settings})
     return jsonify({"status": "success", "settings": engine.get_settings(uid)})
+
+
+# =====================================================================
+# DISCOVERY MODE APIS (JWT-protected, strictly user_id-scoped)
+# =====================================================================
+@app.route("/discovery/toggle", methods=["POST"])
+@app.route("/api/discovery/toggle", methods=["POST"])
+@require_auth
+def discovery_toggle(user):
+    """Toggle Discovery Mode on/off for the authenticated user and stop any active worker when off."""
+    uid = user["id"]
+    body = request.get_json(silent=True) or {}
+    enabled = body.get("enabled") if "enabled" in body else None
+    if enabled is not None and not isinstance(enabled, bool):
+        if isinstance(enabled, str):
+            enabled = enabled.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            enabled = bool(enabled)
+    budgets = body.get("budgets") if isinstance(body.get("budgets"), dict) else None
+    store = _get_discovery_store()
+    updated = store.set_enabled(uid, enabled=enabled, budgets=budgets)
+    sched = getattr(kernel, "discovery_scheduler", None) if kernel else None
+    if not updated["enabled"] and sched is not None:
+        try:
+            sched.stop_user_run(uid)
+        except Exception:
+            pass
+    elif updated["enabled"] and sched is not None:
+        try:
+            sched.notify_user_enabled(uid)
+        except Exception:
+            pass
+    summary = store.get_status_summary(uid)
+    return jsonify({
+        "status": "success",
+        "enabled": updated["enabled"],
+        "updated_at": updated["updated_at"],
+        **summary,
+    })
+
+
+@app.route("/discovery/status", methods=["GET"])
+@app.route("/api/discovery/status", methods=["GET"])
+@require_auth
+def discovery_status(user):
+    """Return Discovery Mode status, today's counts, quota meters, and circuit-breaker state."""
+    uid = user["id"]
+    store = _get_discovery_store()
+    summary = store.get_status_summary(uid)
+    sched = getattr(kernel, "discovery_scheduler", None) if kernel else None
+    runtime_state = sched.get_user_runtime_state(uid) if sched is not None else {
+        "worker_running": False,
+        "circuit_open": False,
+        "circuit_open_until": None,
+        "consecutive_failures": 0,
+    }
+    return jsonify({"status": "success", **summary, **runtime_state})
+
+
+@app.route("/discovery/run-now", methods=["POST"])
+@app.route("/api/discovery/run-now", methods=["POST"])
+@require_auth
+def discovery_run_now(user):
+    """Trigger an immediate Discovery research pass for the authenticated user."""
+    uid = user["id"]
+    body = request.get_json(silent=True) or {}
+    topic = (body.get("topic") or "").strip() or None
+    sched = getattr(kernel, "discovery_scheduler", None) if kernel else None
+    if sched is None:
+        return jsonify({
+            "status": "error",
+            "error": "worker_unavailable",
+            "message": "Discovery background worker is not active.",
+        }), 503
+
+    try:
+        res = run_async(sched.trigger_manual_run(uid, topic=topic), timeout=45.0)
+        return jsonify({"status": "success", "run": res})
+    except ValueError as err:
+        return jsonify({"status": "error", "error": "invalid_request", "message": str(err)}), 400
+    except Exception as err:
+        return jsonify({"status": "error", "error": "run_failed", "message": str(err)}), 500
+
+
+@app.route("/discovery/items", methods=["GET"])
+@app.route("/api/discovery/items", methods=["GET"])
+@require_auth
+def discovery_list_items(user):
+    """List Discovery knowledge items for the authenticated user filtered by status/kind/query."""
+    uid = user["id"]
+    status_filter = (request.args.get("status") or "").strip() or None
+    kind_filter = (request.args.get("kind") or "").strip() or None
+    search_q = (request.args.get("q") or request.args.get("search") or "").strip() or None
+    try:
+        limit = max(1, min(500, int(request.args.get("limit", 100))))
+    except (TypeError, ValueError):
+        limit = 100
+
+    store = _get_discovery_store()
+    items = store.list_items(uid, status=status_filter, kind=kind_filter, query=search_q, limit=limit)
+    return jsonify({"status": "success", "items": items, "count": len(items)})
+
+
+@app.route("/discovery/items/<item_id>", methods=["PATCH", "DELETE"])
+@app.route("/api/discovery/items/<item_id>", methods=["PATCH", "DELETE"])
+@require_auth
+def discovery_item_detail(user, item_id):
+    """Approve, reject, pin/unpin, or delete one Discovery knowledge item owned by user."""
+    uid = user["id"]
+    store = _get_discovery_store()
+    if request.method == "DELETE":
+        ok = store.delete_item(uid, item_id)
+        if not ok:
+            return jsonify({"status": "error", "error": "not_found", "message": "Knowledge item not found."}), 404
+        return jsonify({"status": "success", "deleted": item_id})
+
+    body = request.get_json(silent=True) or {}
+    action = body.get("action")
+    status = body.get("status")
+    pinned = body.get("pinned")
+    try:
+        updated = store.patch_item(uid, item_id, action=action, status=status, pinned=pinned)
+    except ValueError as err:
+        return jsonify({"status": "error", "error": "invalid_patch", "message": str(err)}), 400
+    if not updated:
+        return jsonify({"status": "error", "error": "not_found", "message": "Knowledge item not found."}), 404
+    return jsonify({"status": "success", "item": updated})
+
+
+@app.route("/discovery/topics", methods=["GET", "POST", "DELETE"])
+@app.route("/api/discovery/topics", methods=["GET", "POST", "DELETE"])
+@require_auth
+def discovery_topics(user):
+    """List, create, or delete per-user Discovery research topics."""
+    uid = user["id"]
+    store = _get_discovery_store()
+    if request.method == "GET":
+        status_filter = (request.args.get("status") or "").strip() or None
+        topics = store.list_topics(uid, status=status_filter)
+        return jsonify({"status": "success", "topics": topics, "count": len(topics)})
+
+    if request.method == "DELETE":
+        body = request.get_json(silent=True) or {}
+        topic_id = (request.args.get("id") or body.get("id") or "").strip()
+        if not topic_id:
+            return jsonify({"status": "error", "error": "missing_id", "message": "Topic id is required."}), 400
+        ok = store.delete_topic(uid, topic_id)
+        if not ok:
+            return jsonify({"status": "error", "error": "not_found", "message": "Topic not found."}), 404
+        return jsonify({"status": "success", "deleted": topic_id})
+
+    body = request.get_json(silent=True) or {}
+    topic = (body.get("topic") or "").strip()
+    try:
+        priority = int(body.get("priority", 60))
+    except (TypeError, ValueError):
+        priority = 60
+    try:
+        item, created = store.add_topic(uid, topic, origin="user", priority=priority)
+        return jsonify({"status": "success", "topic": item, "created": created}), (201 if created else 200)
+    except ValueError as err:
+        return jsonify({"status": "error", "error": "invalid_topic", "message": str(err)}), 400
+
+
+@app.route("/discovery/topics/<topic_id>", methods=["DELETE"])
+@app.route("/api/discovery/topics/<topic_id>", methods=["DELETE"])
+@require_auth
+def discovery_topic_delete(user, topic_id):
+    """Delete a user's Discovery research topic by ID."""
+    uid = user["id"]
+    ok = _get_discovery_store().delete_topic(uid, topic_id)
+    if not ok:
+        return jsonify({"status": "error", "error": "not_found", "message": "Topic not found."}), 404
+    return jsonify({"status": "success", "deleted": topic_id})
+
+
+@app.route("/discovery/runs", methods=["GET"])
+@app.route("/api/discovery/runs", methods=["GET"])
+@require_auth
+def discovery_runs(user):
+    """List recent Discovery background/manual runs for the authenticated user."""
+    uid = user["id"]
+    try:
+        limit = max(1, min(100, int(request.args.get("limit", 30))))
+    except (TypeError, ValueError):
+        limit = 30
+    runs = _get_discovery_store().list_runs(uid, limit=limit)
+    return jsonify({"status": "success", "runs": runs, "count": len(runs)})
 
 
 @app.route("/api/reminders", methods=["GET", "POST"])

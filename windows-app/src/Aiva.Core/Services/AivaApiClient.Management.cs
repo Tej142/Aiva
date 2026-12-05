@@ -56,6 +56,54 @@ public sealed partial class AivaApiClient
         return new(true, raw.StatusCode, JsonSerializer.Serialize(raw.Data, new JsonSerializerOptions { WriteIndented = true }), "", "");
     }
 
+    public async Task<ApiCallResult<List<ReminderDto>>> GetRemindersAsync(string? status = null, CancellationToken ct = default)
+    {
+        var suffix = string.IsNullOrWhiteSpace(status) ? "" : "?status=" + Uri.EscapeDataString(status.Trim());
+        var raw = await SendJsonAsync<JsonElement>(HttpMethod.Get, "/api/reminders" + suffix, null, authorize: true, ct);
+        if (!raw.Ok) return new(false, raw.StatusCode, null, raw.ErrorCode, raw.ErrorMessage, raw.GateState);
+        var list = raw.Data.TryGetProperty("reminders", out var arr)
+            ? JsonSerializer.Deserialize<List<ReminderDto>>(arr.GetRawText(), JsonOpts) ?? []
+            : [];
+        return new(true, raw.StatusCode, list, "", "");
+    }
+
+    public async Task<ApiCallResult<ReminderDto>> CreateReminderAsync(string text, double dueAtEpochSeconds, string? recurrence = null, CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["text"] = text.Trim(),
+            ["due_at"] = dueAtEpochSeconds,
+            ["channel"] = "hud"
+        };
+        if (!string.IsNullOrWhiteSpace(recurrence))
+        {
+            body["recurrence"] = recurrence.Trim();
+        }
+        var raw = await SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/reminders", body, authorize: true, ct);
+        if (!raw.Ok) return new(false, raw.StatusCode, null, raw.ErrorCode, raw.ErrorMessage, raw.GateState);
+        var dto = raw.Data.TryGetProperty("reminder", out var rem)
+            ? JsonSerializer.Deserialize<ReminderDto>(rem.GetRawText(), JsonOpts)
+            : null;
+        return new(true, raw.StatusCode, dto, "", "");
+    }
+
+    public async Task<ApiCallResult<ReminderDto>> UpdateReminderAsync(string reminderId, string? status = null, string? text = null, double? dueAt = null, CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?>();
+        if (!string.IsNullOrWhiteSpace(status)) body["status"] = status.Trim();
+        if (!string.IsNullOrWhiteSpace(text)) body["text"] = text.Trim();
+        if (dueAt.HasValue) body["due_at"] = dueAt.Value;
+        var raw = await SendJsonAsync<JsonElement>(HttpMethod.Patch, $"/api/reminders/{Uri.EscapeDataString(reminderId)}", body, authorize: true, ct);
+        if (!raw.Ok) return new(false, raw.StatusCode, null, raw.ErrorCode, raw.ErrorMessage, raw.GateState);
+        var dto = raw.Data.TryGetProperty("reminder", out var rem)
+            ? JsonSerializer.Deserialize<ReminderDto>(rem.GetRawText(), JsonOpts)
+            : null;
+        return new(true, raw.StatusCode, dto, "", "");
+    }
+
+    public Task<ApiCallResult<ApiStatusMessage>> DeleteReminderAsync(string reminderId, CancellationToken ct = default) =>
+        SendJsonAsync<ApiStatusMessage>(HttpMethod.Delete, $"/api/reminders/{Uri.EscapeDataString(reminderId)}", null, authorize: true, ct);
+
     public async Task<ApiCallResult<WhatsAppOverviewDto>> GetWhatsAppStatusAsync(CancellationToken ct = default)
     {
         var raw = await SendJsonAsync<JsonElement>(HttpMethod.Get, "/api/whatsapp/status", null, authorize: true, ct);

@@ -1,0 +1,391 @@
+<UserControl
+    x:Class="Aiva.Desktop.Views.DiscoveryView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Grid Padding="40,20,40,36">
+            <StackPanel MaxWidth="1040" HorizontalAlignment="Stretch" Spacing="18">
+                <!-- Header + Master Toggle + Actions -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                        <TextBlock
+                            Text="Discovery"
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontWeight="SemiBold"
+                            FontSize="26"
+                            Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <TextBlock
+                            Text="Autonomous background research and curated assistant notes."
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontSize="13.5"
+                            Foreground="{ThemeResource TextSecondaryBrush}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <Border
+                            Padding="14,6"
+                            CornerRadius="20"
+                            Background="{ThemeResource CardBackgroundBrush}"
+                            BorderBrush="{ThemeResource BorderSubtleBrush}"
+                            BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <TextBlock
+                                    x:Name="MasterToggleLabel"
+                                    Text="Discovery Off"
+                                    FontFamily="{StaticResource AivaSansFont}"
+                                    FontSize="13"
+                                    FontWeight="SemiBold"
+                                    Foreground="{ThemeResource TextPrimaryBrush}"
+                                    VerticalAlignment="Center" />
+                                <ToggleSwitch
+                                    x:Name="MasterToggleSwitch"
+                                    Style="{StaticResource AivaPillToggleSwitchStyle}"
+                                    Toggled="MasterToggleSwitch_Toggled" />
+                            </StackPanel>
+                        </Border>
+
+                        <Button
+                            x:Name="RefreshBtn"
+                            Style="{StaticResource OutlinedControlButtonStyle}"
+                            Click="RefreshBtn_Click"
+                            ToolTipService.ToolTip="Refresh Discovery status and notes">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE72C;" FontSize="13" />
+                                <TextBlock Text="Refresh" FontFamily="{StaticResource AivaSansFont}" FontSize="13" FontWeight="Medium" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button
+                            x:Name="RunNowBtn"
+                            Style="{StaticResource PrimaryPillButtonStyle}"
+                            Click="RunNowBtn_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE768;" FontSize="12" />
+                                <TextBlock x:Name="RunNowBtnText" Text="Run now" FontFamily="{StaticResource AivaSansFont}" FontSize="13.5" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Loading Banner -->
+                <Border
+                    x:Name="LoadingBanner"
+                    Padding="14,10"
+                    CornerRadius="12"
+                    Background="{ThemeResource CardSubtleBrush}"
+                    BorderBrush="{ThemeResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <ProgressRing
+                            x:Name="LoadingRing"
+                            Width="16"
+                            Height="16"
+                            IsActive="True"
+                            Foreground="{ThemeResource AccentBrownBrush}" />
+                        <TextBlock
+                            x:Name="LoadingText"
+                            Text="Syncing Discovery workspace..."
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontSize="13"
+                            Foreground="{ThemeResource TextSecondaryBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Error Banner -->
+                <Border
+                    x:Name="ErrorBanner"
+                    Padding="14,10"
+                    CornerRadius="12"
+                    Background="{ThemeResource ErrorSoftSurfaceBrush}"
+                    BorderBrush="{ThemeResource StatusErrorBrush}"
+                    BorderThickness="1"
+                    Visibility="Collapsed">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="ErrorBannerText"
+                            Text="Could not load Discovery state."
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontSize="13"
+                            TextWrapping="Wrap"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource StatusErrorBrush}" />
+                        <Button
+                            Grid.Column="1"
+                            Content="Retry"
+                            Style="{StaticResource CompactPillButtonStyle}"
+                            Click="RefreshBtn_Click" />
+                    </Grid>
+                </Border>
+
+                <!-- Status Card & Quota Meters -->
+                <Border Style="{StaticResource AivaCardBorderStyle}" Translation="0,0,4">
+                    <Border.Shadow>
+                        <ThemeShadow />
+                    </Border.Shadow>
+                    <StackPanel Spacing="16">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Spacing="4">
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Border
+                                        x:Name="StatusBadge"
+                                        Padding="10,4"
+                                        CornerRadius="12"
+                                        Background="{ThemeResource PlaceholderBgBrush}">
+                                        <TextBlock
+                                            x:Name="StatusBadgeText"
+                                            Text="Paused"
+                                            FontFamily="{StaticResource AivaSansFont}"
+                                            FontSize="11.5"
+                                            FontWeight="SemiBold"
+                                            Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    </Border>
+                                    <Border
+                                        x:Name="CircuitBadge"
+                                        Padding="10,4"
+                                        CornerRadius="12"
+                                        Background="{ThemeResource ErrorSoftSurfaceBrush}"
+                                        Visibility="Collapsed">
+                                        <TextBlock
+                                            Text="Backoff / Circuit Open"
+                                            FontFamily="{StaticResource AivaSansFont}"
+                                            FontSize="11.5"
+                                            FontWeight="SemiBold"
+                                            Foreground="{ThemeResource StatusErrorBrush}" />
+                                    </Border>
+                                    <TextBlock
+                                        x:Name="LastRunSummaryText"
+                                        Text="Last run: Never"
+                                        FontFamily="{StaticResource AivaSansFont}"
+                                        FontSize="12.5"
+                                        VerticalAlignment="Center"
+                                        Foreground="{ThemeResource TextSecondaryBrush}" />
+                                </StackPanel>
+                                <TextBlock
+                                    x:Name="RunStatusHintText"
+                                    Text="Runs automatically only while enabled and AIVA has been idle for 2+ minutes."
+                                    FontFamily="{StaticResource AivaSansFont}"
+                                    FontSize="12.5"
+                                    Foreground="{ThemeResource TextMutedBrush}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                                <StackPanel HorizontalAlignment="Right">
+                                    <TextBlock x:Name="SavedTodayValueText" Text="0" FontFamily="{StaticResource AivaDisplayFont}" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Right" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Saved today" FontFamily="{StaticResource AivaSansFont}" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                </StackPanel>
+                                <Border Width="1" Height="28" Background="{ThemeResource DividerLineBrush}" />
+                                <StackPanel HorizontalAlignment="Right">
+                                    <TextBlock x:Name="PendingSummaryText" Text="0" FontFamily="{StaticResource AivaDisplayFont}" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Right" Foreground="{ThemeResource CoralSoftForegroundBrush}" />
+                                    <TextBlock Text="Pending" FontFamily="{StaticResource AivaSansFont}" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                </StackPanel>
+                                <Border Width="1" Height="28" Background="{ThemeResource DividerLineBrush}" />
+                                <StackPanel HorizontalAlignment="Right">
+                                    <TextBlock x:Name="ApprovedSummaryText" Text="0" FontFamily="{StaticResource AivaDisplayFont}" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Right" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Approved" FontFamily="{StaticResource AivaSansFont}" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Height="1" Background="{ThemeResource DividerLineBrush}" />
+
+                        <!-- Quota Meters -->
+                        <Grid ColumnSpacing="18" RowSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="5">
+                                <Grid>
+                                    <TextBlock Text="Daily searches" FontFamily="{StaticResource AivaSansFont}" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    <TextBlock x:Name="QuotaSearchesText" Text="0 / 100" HorizontalAlignment="Right" FontFamily="{StaticResource AivaSansFont}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </Grid>
+                                <Border x:Name="SearchesTrack" Height="7" CornerRadius="4" Background="{ThemeResource CardSubtleBrush}" SizeChanged="MeterTrack_SizeChanged">
+                                    <Border x:Name="SearchesFill" Width="0" Height="7" CornerRadius="4" HorizontalAlignment="Left" Background="{ThemeResource SunCoralBrush}" />
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="1" Spacing="5">
+                                <Grid>
+                                    <TextBlock Text="Daily pages fetched" FontFamily="{StaticResource AivaSansFont}" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    <TextBlock x:Name="QuotaPagesText" Text="0 / 200" HorizontalAlignment="Right" FontFamily="{StaticResource AivaSansFont}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </Grid>
+                                <Border x:Name="PagesTrack" Height="7" CornerRadius="4" Background="{ThemeResource CardSubtleBrush}" SizeChanged="MeterTrack_SizeChanged">
+                                    <Border x:Name="PagesFill" Width="0" Height="7" CornerRadius="4" HorizontalAlignment="Left" Background="{ThemeResource AccentBrownBrush}" />
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="0" Spacing="5">
+                                <Grid>
+                                    <TextBlock Text="Daily LLM calls" FontFamily="{StaticResource AivaSansFont}" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    <TextBlock x:Name="QuotaLlmText" Text="0 / 150" HorizontalAlignment="Right" FontFamily="{StaticResource AivaSansFont}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </Grid>
+                                <Border x:Name="LlmTrack" Height="7" CornerRadius="4" Background="{ThemeResource CardSubtleBrush}" SizeChanged="MeterTrack_SizeChanged">
+                                    <Border x:Name="LlmFill" Width="0" Height="7" CornerRadius="4" HorizontalAlignment="Left" Background="{ThemeResource SunCoralBrush}" />
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="5">
+                                <Grid>
+                                    <TextBlock Text="Knowledge storage" FontFamily="{StaticResource AivaSansFont}" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    <TextBlock x:Name="QuotaStorageText" Text="0.0 MB / 100 MB" HorizontalAlignment="Right" FontFamily="{StaticResource AivaSansFont}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </Grid>
+                                <Border x:Name="StorageTrack" Height="7" CornerRadius="4" Background="{ThemeResource CardSubtleBrush}" SizeChanged="MeterTrack_SizeChanged">
+                                    <Border x:Name="StorageFill" Width="0" Height="7" CornerRadius="4" HorizontalAlignment="Left" Background="{ThemeResource AccentBrownBrush}" />
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Tab Bar -->
+                <Border
+                    Padding="4"
+                    CornerRadius="18"
+                    HorizontalAlignment="Left"
+                    Background="{ThemeResource CardSubtleBrush}"
+                    BorderBrush="{ThemeResource BorderSubtleBrush}"
+                    BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <Button x:Name="TabPendingBtn" Tag="pending" Click="TabButton_Click" Height="34" CornerRadius="14" Padding="16,0" BorderThickness="0" FontFamily="{StaticResource AivaSansFont}" FontSize="13" FontWeight="SemiBold" Content="Pending (0)" />
+                        <Button x:Name="TabApprovedBtn" Tag="approved" Click="TabButton_Click" Height="34" CornerRadius="14" Padding="16,0" BorderThickness="0" FontFamily="{StaticResource AivaSansFont}" FontSize="13" FontWeight="SemiBold" Content="Approved (0)" />
+                        <Button x:Name="TabTopicsBtn" Tag="topics" Click="TabButton_Click" Height="34" CornerRadius="14" Padding="16,0" BorderThickness="0" FontFamily="{StaticResource AivaSansFont}" FontSize="13" FontWeight="SemiBold" Content="Topics" />
+                        <Button x:Name="TabRunsBtn" Tag="runs" Click="TabButton_Click" Height="34" CornerRadius="14" Padding="16,0" BorderThickness="0" FontFamily="{StaticResource AivaSansFont}" FontSize="13" FontWeight="SemiBold" Content="Activity log" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Tab 1: Pending Items -->
+                <Border x:Name="PendingTabCard" Style="{StaticResource AivaCardBorderStyle}" Padding="0" Visibility="Visible">
+                    <StackPanel>
+                        <TextBlock
+                            Text="Pending Review"
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontWeight="SemiBold"
+                            FontSize="15.5"
+                            Foreground="{ThemeResource TextPrimaryBrush}"
+                            Margin="22,18,22,8" />
+                        <TextBlock
+                            x:Name="PendingEmptyText"
+                            Text="No pending notes awaiting review. Toggle Discovery ON or click Run now to discover new insights."
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontSize="13"
+                            TextWrapping="Wrap"
+                            Foreground="{ThemeResource TextSecondaryBrush}"
+                            Margin="22,4,22,22"
+                            Visibility="Collapsed" />
+                        <StackPanel x:Name="PendingListPanel" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Tab 2: Approved Notes -->
+                <Border x:Name="ApprovedTabCard" Style="{StaticResource AivaCardBorderStyle}" Padding="0" Visibility="Collapsed">
+                    <StackPanel>
+                        <Grid Padding="22,18,22,12" ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox
+                                x:Name="ApprovedSearchBox"
+                                Style="{StaticResource AivaTextBoxStyle}"
+                                PlaceholderText="Search approved notes by title, rule, or domain..."
+                                KeyDown="ApprovedSearchBox_KeyDown" />
+                            <Button
+                                Grid.Column="1"
+                                Style="{StaticResource SubtlePillButtonStyle}"
+                                Content="Search"
+                                Click="ApprovedSearchBtn_Click" />
+                        </Grid>
+                        <Border Height="1" Margin="22,0,22,4" Background="{ThemeResource DividerLineBrush}" />
+                        <TextBlock
+                            x:Name="ApprovedEmptyText"
+                            Text="No approved notes match your search yet."
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontSize="13"
+                            TextWrapping="Wrap"
+                            Foreground="{ThemeResource TextSecondaryBrush}"
+                            Margin="22,12,22,22"
+                            Visibility="Collapsed" />
+                        <StackPanel x:Name="ApprovedListPanel" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Tab 3: Topics -->
+                <Border x:Name="TopicsTabCard" Style="{StaticResource AivaCardBorderStyle}" Padding="0" Visibility="Collapsed">
+                    <StackPanel>
+                        <Grid Padding="22,18,22,12" ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox
+                                x:Name="AddTopicBox"
+                                Style="{StaticResource AivaTextBoxStyle}"
+                                PlaceholderText="Add a public research topic (e.g. WinUI 3 keyboard shortcuts)..."
+                                KeyDown="AddTopicBox_KeyDown" />
+                            <Button
+                                Grid.Column="1"
+                                Style="{StaticResource PrimaryPillButtonStyle}"
+                                Content="Add topic"
+                                Click="AddTopicBtn_Click" />
+                        </Grid>
+                        <Border Height="1" Margin="22,0,22,4" Background="{ThemeResource DividerLineBrush}" />
+                        <TextBlock
+                            x:Name="TopicsEmptyText"
+                            Text="No discovery topics added yet."
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontSize="13"
+                            TextWrapping="Wrap"
+                            Foreground="{ThemeResource TextSecondaryBrush}"
+                            Margin="22,12,22,22"
+                            Visibility="Collapsed" />
+                        <StackPanel x:Name="TopicsListPanel" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Tab 4: Activity Log -->
+                <Border x:Name="RunsTabCard" Style="{StaticResource AivaCardBorderStyle}" Padding="0" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock
+                            Text="Discovery Activity Log"
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontWeight="SemiBold"
+                            FontSize="15.5"
+                            Foreground="{ThemeResource TextPrimaryBrush}"
+                            Margin="22,18,22,8" />
+                        <TextBlock
+                            x:Name="RunsEmptyText"
+                            Text="No Discovery runs recorded yet."
+                            FontFamily="{StaticResource AivaSansFont}"
+                            FontSize="13"
+                            TextWrapping="Wrap"
+                            Foreground="{ThemeResource TextSecondaryBrush}"
+                            Margin="22,4,22,22"
+                            Visibility="Collapsed" />
+                        <StackPanel x:Name="RunsListPanel" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

@@ -1,71 +1,53 @@
-# 🧠 AIVA (Artificial Intelligence Virtual Assistant)
+# 🧠 AIVA 2.0 (Artificial Intelligence Virtual Assistant)
 
-**AIVA** is a modular, event-driven, autonomous multi-agent assistant designed for high-performance interaction, intelligent workflow planning, desktop application execution, web search, and persistent multi-tiered memory.
+**AIVA** is an event-driven, multi-user personal AI assistant uniting a headless Oracle Cloud micro-kernel (`aiva_server.py`), a typed tiered Agent Core (`core/agent/`), persistent per-user hybrid memory (`core/memory/`), autonomous background Discovery Mode (`core/discovery/`), a linked WhatsApp bridge (`services/whatsapp-bridge/`), and a native C# / `.NET 8` WinUI 3 Windows desktop client (`windows-app/`).
 
 ---
 
-## 🌟 How the Current Version Works
-
-AIVA is built around an **Event-Driven Micro-Kernel** architecture (`AIVAKernel`). When a user submits a prompt, it moves through a multi-stage pipeline:
+## 🌟 How AIVA 2.0 Works
 
 ```mermaid
 graph TD
-    User[User Prompt / Alexa Webhook] --> CR[ChatRuntime / InputHandler]
-    CR --> IntentParser[Fast Pre-Parser & Intent Classifier]
-    
-    IntentParser -->|Casual Chat| CS[ConversationService: Groq / Fallbacks]
-    IntentParser -->|Action Goal| Planner[PlannerAgent & Workflow Engine]
-    IntentParser -->|Web Research| RA[ResearchAgent & KnowledgeService]
-    IntentParser -->|Memory Fact| MS[User & Conversation Memory]
+    Client["Native Windows App (WinUI 3) / Voice / WhatsApp"] -->|HTTPS + SSE + WSS| Server["aiva_server.py (Oracle Cloud VM)"]
+    Server --> Gate["JWT Auth + Verification Gate"]
+    Gate --> Router["TieredRouter (<10 ms: T0 / T1 / T2)"]
+    Router --> Orch["AgentOrchestrator (26 Typed Tools + Risk Policy)"]
 
-    Planner --> WE[DAG Workflow Graph Engine]
-    WE --> TaskQueue[Task Queue & Action Dispatcher]
-    
-    TaskQueue -->|open_url| Browser[BrowserService & Selenium Driver]
-    TaskQueue -->|launch_app| App[AppLauncher & Dynamic Discovery]
-    TaskQueue -->|research| Tavily[Tavily Web Search + LLM]
+    Orch --> Memory["Unified MemoryEngine (SQLite FTS5 + Embeddings + Reminders)"]
+    Orch --> Discovery["DiscoveryRetriever (<reference_notes>, <=600 tok, <=50 ms)"]
+    Orch --> LLM["LLMGateway (Groq / Gemini / Mistral Failover Pools)"]
+    Orch --> Actions["/ws/device Remote PC Commands + /ws/hud Push"]
 
-    Browser --> Observer[BrowserObserver & ObserverAgent]
-    Observer --> MemoryAgent[MemoryAgent Event Store]
+    Worker["Idle DiscoveryWorker + SearXNG (127.0.0.1:8888)"] -->|Safe Fetch + LLM Gate| MemoryDB["SQLite knowledge_items + FTS5"]
+    MemoryDB --> Discovery
 ```
 
 ---
 
 ## 🏗️ Core Architectural Components
 
-### 1. ⚡ Instant Compound Intent Pre-Parser & Intelligence Router
-- **Fast Intent Pre-Parser**: Instant `<1ms` local parser for site-specific searches and desktop app launches.
-  - **YouTube Search**: `"open youtube, search python"` → opens `https://www.youtube.com/results?search_query=python`.
-  - **Google Search**: `"open google and search AI"` → opens `https://www.google.com/search?q=AI`.
-  - **Amazon / GitHub / Wikipedia Search**: Automatically formats search query parameters into target URLs.
-  - **Desktop Apps**: `"open notepad"`, `"open vscode"`, `"open calculator"` → triggers OS application launching.
-- **Intent Classifier Service**: Classifies prompts into `conversation`, `knowledge`, `research`, `action`, `memory_write`, and `memory_read` using Gemini Flash Lite with fast heuristic fallbacks.
+### 1. ⚡ Agent Core, Tiered Routing & Risk Policy (`core/agent/`)
+- **Tiered Router (`core/agent/router.py`, `<10 ms`, `RULE_COUNT = 9`):** Separates deterministic Tier 0 actions (`lock`, `screenshot`, `volume`, `open_app`) from fast Tier 1 tool-calling and deeper Tier 2 multi-step / web synthesis (`AgentOrchestrator`, `MAX_STEPS = 6`).
+- **26 Typed Built-in Tools (`core/agent/tools/builtin.py`):** Device actions (`open_apps_urls`, `media_volume`, `keyboard_input`, `screenshot`, `power_control`, `file_access`, `device_info`, `queue_device_action`), web/browser (`web_research`, `web_fetch`, `browser_actions`), WhatsApp (`whatsapp_lookup_contact`, `whatsapp_send`, `whatsapp_read`, `whatsapp_search`, `whatsapp_inbox_status`, `whatsapp_read_messages`, `whatsapp_contact_preference`), memory/planning (`recall`, `create_reminder`, `calculate`, `escalate`), and Discovery Mode (`discovery_set`, `discovery_status`, `discovery_run_now`, `discovery_search_notes`).
+- **Policy & Untrusted Fencing (`core/agent/policy.py`):** Confirms destructive operations (`shutdown`, `restart`, `sleep`, untrusted external recipients) and fences external web/WhatsApp content inside `<tool_result untrusted="true">`.
 
-### 2. 🛡️ Multi-Provider Resilient LLM Engine
-AIVA implements cross-provider failover logic so requests never fail due to model deprecation or API rate limits:
-- **Groq API**: Primary conversational provider using `openai/gpt-oss-20b` with candidate fallbacks (`groq/compound-mini`, `qwen/qwen3.6-27b`).
-- **Gemini API**: Used for fast intent classification (`gemini-2.5-flash-lite`) and instant LLM fallbacks.
-- **Mistral API**: Used for complex workflow planning and knowledge extraction with instant HTTP 429 rate-limit fallback to Gemini/Groq.
+### 2. 🛡️ Multi-Provider Resilient LLM Engine (`core/agent/llm_gateway.py`)
+- Cross-provider async key-pool failover across **Groq** (`openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-120b`), **Gemini** (`gemini-3-flash-preview`, `gemini-3.1-flash-lite`, `gemini-2.5-flash-lite`), and **Mistral** (`mistral-small-latest`) with automatic 429/404 rotation and cooldowns.
 
-### 3. 🕸️ DAG Workflow Engine & Agent Framework
-- **`PlannerAgent`**: Converts arbitrary multi-step goals into a Directed Acyclic Graph (`WorkflowGraph`).
-- **`WorkflowEngine`**: Manages node dependencies, task queues, checkpoint saves (`state/checkpoints/`), and step recoveries.
-- **`ActionDispatcher` & `CapabilityRegistry`**: Maps node actions (`open_url`, `launch_app`, `research`) to core execution services.
-- **`ResearchAgent`**: Combines Tavily web search with LLM report synthesis.
-- **`BrowserAgent` & `ObserverAgent`**: Automates Chrome browser actions and observes DOM/URL changes (`youtube.detected`, `browser_url_changed`).
+### 3. 🌐 Autonomous Discovery Mode (`core/discovery/` + `deploy/searxng/`)
+- **Safe Idle Research:** Runs in the background only when per-user `enabled = 1`, daily quotas remain, and the user is idle (`DISCOVERY_IDLE_MINUTES`), searching loopback **SearXNG** (`http://127.0.0.1:8888`), Wikipedia, Hacker News (Algolia), StackExchange, GitHub Search, and RSS feeds (`feedparser`).
+- **SSRF & Prompt-Injection Defense:** HTTP/HTTPS only, blocks loopback/private/link-local/metadata IPs (re-checking redirects), honors `robots.txt`, extracts main text via `trafilatura`, rejects instruction-like prompt injections, and holds `response_guideline` / `interaction_pattern` items in `pending` until user approval in `DiscoveryView`.
+- **Safe Prompt Injection:** Injects up to `5` approved per-user notes (`<= 600` tokens, `<= 50 ms`) inside `<reference_notes untrusted="true">`, bypassing simple device commands cleanly.
 
-### 4. 🧠 Multi-Tiered Persistent Memory Architecture
-- **`UserMemoryService`** (`memory/user_memory.json`): Stores user preferences, name, facts, and identity.
-- **`ConversationMemoryService`** (`memory/conversation_memory.json`): Stores short-term and long-term conversation turns.
-- **`KnowledgeService`** (`memory/knowledge_memory.json`): Caches synthesized web search reports and entity knowledge.
-- **`MemoryService`** (`memory/runtime_memory.json`): Manages active runtime state.
+### 4. 🧠 Unified Multi-Tiered Memory Engine (`core/memory/`)
+- **`MemoryEngine` (`core/memory/engine.py`):** Per-`user_id` SQLite (`storage/aiva.db`) storage combining FTS5 (`memories_fts`), Gemini embedding cache, semantic deduplication/superseding, quiet-hours reminders (`30s` tick scheduler), PII/secret filtering, and `<identity authoritative="true">` name pinning.
 
-### 5. 💻 Desktop Application & OS Integration
-- **`AppLauncher`** (`tools/app_launcher.py`): Non-blocking cross-platform application launcher (`windows_apps.json`, `linux_apps.json`). Includes dynamic Windows Start Menu app discovery.
-- **`ConfigLoader`** (`core/shared/config_loader.py`): Centralized, deterministic path loader for workspace-independent path resolution.
+### 5. 💻 Native Windows Desktop App (`windows-app/` — `AIVA 2.0`) & OS Execution
+- **Native WinUI 3 Client:** C# / `.NET 8` + `Windows App SDK 1.6` + `CommunityToolkit.Mvvm` packaged via Inno Setup 6 (`AIVA-Setup.exe`). No Electron runtime or embedded WebView chrome (`windows-agent/` is kept strictly as historical reference).
+- **Features:** Passwordless Brevo email OTP login, Windows DPAPI token protection, split-aligned chat bubbles (`ChatView`), interactive `DiscoveryView`, tray persistence (`--background`), `Ctrl+Space` push-to-talk + Windows SAPI offline `"Hey AIVA"` wake word, NAudio 16 kHz capture + sequential MP3 playback, and allowlisted `/ws/device` Windows execution (`WindowsCommandExecutor`).
 
-### 6. 🖥️ Synchronized Terminal User Interface
-- **`ChatRuntime`** (`core/interaction/chat_runtime.py`): Monitored prompt loop that waits for background tasks and observer logs to complete before displaying `You: `, ensuring clean, readable terminal output.
+### 6. 💬 Linked WhatsApp Bridge & RBAC (`services/whatsapp-bridge/`)
+- Node.js Baileys linked-device service on `127.0.0.1:3001` (`X-Bridge-Secret`) with per-user verification gates, deterministic credential challenges, FTS5-indexed private message archival (`whatsapp_messages`), and Whisper voice-note transcription on explicit read.
 
 ---
 
@@ -73,54 +55,30 @@ AIVA implements cross-provider failover logic so requests never fail due to mode
 
 ```text
 aiva/
-├── main.py                     # Main terminal application entry point
-├── aiva_server.py              # Flask HTTP webhook listener for external integrations (e.g. Alexa)
-├── config/
-│   ├── secrets.json            # API keys (Groq, Gemini, Mistral, Tavily)
-│   ├── windows_apps.json       # App mappings for Windows
-│   └── linux_apps.json         # App mappings for Linux
+├── aiva_server.py                      # Flask REST, SSE & WebSocket backend (/ws/device, /ws/hud)
+├── main.py                             # Optional CLI terminal entry point
+├── config/                             # Secrets (gitignored) & OS app lookup tables
 ├── core/
-│   ├── runtime/
-│   │   ├── kernel.py           # AIVAKernel runtime engine
-│   │   ├── event_bus.py        # Asynchronous event bus
-│   │   ├── state_manager.py    # Global runtime state manager
-│   │   ├── task_queue.py       # Asynchronous task queue
-│   │   └── scheduler.py        # Ticking scheduler loop
-│   ├── agents/
-│   │   ├── agent_manager.py    # Agent lifecycle manager
-│   │   ├── planner_agent.py    # Workflow planning agent
-│   │   ├── research_agent.py   # Web research agent
-│   │   ├── browser_agent.py    # Browser execution agent
-│   │   ├── observer_agent.py   # DOM & URL observer agent
-│   │   └── memory_agent.py     # Real-time event memory agent
-│   ├── planning/
-│   │   ├── workflow_engine.py  # DAG graph execution engine
-│   │   ├── workflow_graph.py   # Workflow graph structure
-│   │   └── dependency_resolver.py # Node dependency resolver
-│   ├── execution/
-│   │   ├── action_dispatcher.py # Capability action dispatcher
-│   │   └── capability_registry.py # Capability registry
-│   ├── interaction/
-│   │   ├── chat_runtime.py     # Terminal prompt runtime with prompt sync
-│   │   └── input_handler.py    # Intent router & prompt processor
-│   └── shared/
-│       ├── config_loader.py    # Deterministic workspace path resolution
-│       └── logger.py           # Standardized logger
-├── services/
-│   ├── conversation_service.py # Groq conversational service with fallbacks
-│   ├── intent_classifier_service.py # Gemini & heuristic intent classifier
-│   ├── mistral_service.py      # Workflow generator with instant rate-limit fallback
-│   ├── browser_service.py      # Selenium Chrome browser automation service
-│   ├── tavily_service.py       # Non-blocking Tavily web search service
-│   ├── knowledge_service.py    # Knowledge synthesis & caching service
-│   └── user_memory_service.py  # Persistent user memory store
-├── tools/
-│   ├── app_launcher.py         # OS application launcher
-│   ├── app_discovery.py        # Dynamic Windows start menu search
-│   ├── browser_tool.py         # Standalone browser helper
-│   └── file_manager.py        # File manipulation tools
-├── memory/                     # JSON persistent data stores
-└── state/                      # System checkpoints and runtime state
+│   ├── runtime/                        # AIVAKernel, event bus, state manager, task queue
+│   ├── agent/                          # TieredRouter, AgentOrchestrator, LLMGateway, policy, 26 tools
+│   ├── discovery/                      # Planner, 6 search adapters, safe_fetch, extractor, safety/quality gates, retriever, worker, cli
+│   ├── memory/                         # Unified MemoryEngine (SQLite + FTS5 + embeddings + reminders)
+│   ├── agents/                         # Specialized Planner, Research, Browser, Observer & Memory agents
+│   ├── planning/                       # Legacy DAG WorkflowEngine & dependency resolver
+│   ├── execution/                      # ActionDispatcher & CapabilityRegistry
+│   └── interaction/                    # InputHandler & ChatRuntime
+├── deploy/
+│   ├── aiva-whatsapp.service           # Systemd unit for Baileys Node bridge
+│   └── searxng/                        # Loopback-only Docker Compose SearXNG deployment
+├── docs/                               # Living architecture, protocol, Discovery, memory & status specs
+├── scripts/
+│   ├── release.py                      # Publishes AIVA-Setup.exe & updates storage/downloads/latest.json
+│   └── run_eval.py                     # Golden evaluation suite runner
+├── services/                           # Auth (OTP/JWT), DB, Voice (Whisper/Edge TTS), Device WS, WhatsApp
+├── site/                               # Public Japanese-minimal download portal (https://aivaserve.duckdns.org)
+├── windows-app/                        # Native C# / .NET 8 WinUI 3 Windows client (AIVA 2.0) & Inno Setup
+├── windows-agent/                      # Legacy Electron 33 companion (historical reference only)
+└── tests/                              # Backend pytest / unittest suites
 ```
 
 ---
@@ -129,7 +87,7 @@ aiva/
 
 ### 1. Prerequisites
 - Python 3.10+
-- Node.js 18+ & npm (for building the Windows Device Agent)
+- .NET 8 SDK (`net8.0-windows10.0.19041.0`) & Inno Setup 6 (for building the native WinUI 3 Windows desktop app in `windows-app/`)
 - Google Chrome & ChromeDriver (for local browser automation)
 
 ### 2. Configuration & Secrets
@@ -151,71 +109,70 @@ GROQ_API_KEY=                # Optional if defined in config/secrets.json
 MISTRAL_API_KEY=             # Optional if defined in config/secrets.json
 GEMINI_API_KEY=              # Optional if defined in config/secrets.json
 TAVILY_API_KEY=              # Optional if defined in config/secrets.json
+
+# Discovery Mode (Loopback SearXNG & Daily Quotas)
+DISCOVERY_ENABLED_DEFAULT=0
+SEARXNG_URL=http://127.0.0.1:8888
+SEARXNG_SECRET=generate_a_random_64_character_hex_secret_here
+DISCOVERY_DAILY_MAX_SEARCHES=100
+DISCOVERY_DAILY_MAX_PAGES=200
+DISCOVERY_DAILY_MAX_LLM_CALLS=150
+DISCOVERY_MAX_STORAGE_MB=100
+DISCOVERY_IDLE_MINUTES=2
 ```
 
 ---
 
-## 🖥️ AIVA Windows Device Agent (Companion App)
+## 🖥️ AIVA Native Windows Desktop App (`windows-app/` — `AIVA 2.0`)
 
-The **AIVA Device Agent** connects any Windows computer to your cloud-deployed AIVA instance via an outbound real-time WebSocket connection. It allows AIVA to execute local desktop actions (open apps, launch URLs in default browser, control volume/media, capture screenshots, and open files) securely on your machine with a strict local capability allowlist and native confirmation popups.
+The **AIVA 2.0 Desktop App** (native C# / `.NET 8` + WinUI 3) is the primary desktop interface for AIVA on Windows 10/11. It connects via HTTPS/SSE (`/api/chat/stream`) and persistent bidirectional WebSockets (`/ws/device`, `/ws/hud`) to execute local OS commands safely with a granular capability allowlist, DPAPI encrypted credentials, system tray hosting (`--background`), split-aligned chat bubbles, native Discovery review/approval UI, `Ctrl+Space` push-to-talk, and offline SAPI `"Hey AIVA"` wake word detection.
 
-### 1. Installing & Running in Development:
-```bash
-cd windows-agent
-npm install
-npm start
+*(The legacy Electron `windows-agent/` client is retained only as historical protocol reference.)*
+
+### 1. Running Tests & Building the Installer (`AIVA-Setup.exe`):
+```powershell
+powershell -ExecutionPolicy Bypass -File .\windows-app\build-release.ps1 -Version "2.0"
 ```
+This runs the 40 `Aiva.Core.Tests` unit tests, publishes the self-contained `win-x64` WinUI 3 app, and generates the installer at:
+`windows-app/dist/AIVA-Setup.exe`
 
-### 2. Building the Windows Installer (`.exe`):
-To generate the standalone NSIS Windows installer:
-```bash
-cd windows-agent
-$env:CSC_IDENTITY_AUTO_DISCOVERY="false" # On PowerShell
-npm run build
+To register the build into the website download manifest (`storage/downloads/latest.json`):
+```powershell
+python scripts/release.py --platform windows --file windows-app/dist/AIVA-Setup.exe --version 2.0 --filename AIVA-Setup.exe
 ```
-The resulting installer is generated at:
-`windows-agent/dist/AIVA Device Agent Setup 1.0.0.exe`
-
-An unpacked standalone folder is also generated at:
-`windows-agent/dist/win-unpacked/AIVA Device Agent.exe`
 
 ---
 
-## ☁️ Oracle Cloud Deployment & WSS Configuration
+## ☁️ Oracle Cloud Deployment & Loopback SearXNG
 
-### 1. Ports to Open in Oracle VCN Security List & Ubuntu Firewall:
-- Port `80` (HTTP)
-- Port `443` (HTTPS)
-- Port `5000` (AIVA Server)
+### 1. Ports to Open in Oracle VCN Security List & OS Firewall:
+- Port `80` (HTTP) & Port `443` (HTTPS, proxied to `127.0.0.1:5000`)
+- Keep `127.0.0.1:8888` (SearXNG) and `127.0.0.1:3001` (WhatsApp bridge) strictly loopback-bound — never expose publicly.
 
-```bash
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 5000 -j ACCEPT
-sudo netfilter-persistent save
-```
-
-### 2. Running AIVA as a `systemd` Service:
-Create `/etc/systemd/system/aiva.service`:
+### 2. Running AIVA & SearXNG on Oracle Linux (`opc`):
 ```ini
+# /etc/systemd/system/aiva.service
 [Unit]
 Description=AIVA Cloud Master Engine
 After=network.target
 
 [Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/aiva
-ExecStart=/home/ubuntu/aiva/venv/bin/python aiva_server.py
+User=opc
+WorkingDirectory=/home/opc/aiva
+ExecStart=/usr/bin/python3.11 /home/opc/aiva/aiva_server.py
 Restart=always
 RestartSec=3
-EnvironmentFile=/home/ubuntu/aiva/.env
+EnvironmentFile=/home/opc/aiva/.env
 
 [Install]
 WantedBy=multi-user.target
 ```
-Enable and start:
+Start loopback SearXNG + backend:
 ```bash
+cd /home/opc/aiva/deploy/searxng
+sudo docker compose --env-file /home/opc/aiva/.env up -d
 sudo systemctl daemon-reload
-sudo systemctl enable aiva
-sudo systemctl start aiva
+sudo systemctl enable --now aiva
 ```
 
 ### 3. Reverse Proxy & WebSocket (WSS) Configuration:
@@ -308,132 +265,67 @@ server {
 
 ---
 
-## 🎨 Unified Design System (`tokens.css`)
+## 🎨 Japanese-Minimal Design System (`ThemeTokens.xaml` + `site/styles.css`)
 
-AIVA uses a shared, zero-dependency design system (`tokens.css`) across both the Web HUD (`ui/tokens.css`) and the Windows Companion App (`windows-agent/src/renderer/tokens.css`):
+AIVA 2.0 uses a shared Japanese-minimal design system across the native WinUI 3 app (`windows-app/src/Aiva.Desktop/Themes/ThemeTokens.xaml`) and the public download website (`site/styles.css`):
 
-- **Color Palette & Theme**:
-  - **Dark-First Default**: `#0B0D12` base canvas, layered elevation surfaces (`#11141D`, `#181B26`, `#222738`), and low-contrast borders (`rgba(255, 255, 255, 0.08)`).
-  - **Single Accent Color**: Calm Indigo/Violet (`#6366F1` with hover `#4F46E5` and focus glow `rgba(99, 102, 241, 0.25)`).
-  - **Light Theme**: Seamless toggle with `data-theme="light"` or `prefers-color-scheme` media query.
-- **Local Typography**:
-  - Bundles the **Inter** font family (Regular 400, Medium 500, SemiBold 600, Bold 700) directly as `.woff2` files inside `ui/fonts/` and `windows-agent/src/renderer/fonts/`.
-  - Zero external CDN dependencies ensures 100% offline functionality, privacy, and sub-millisecond font rendering.
-- **Micro-Interactions & Accessibility**:
-  - Consistent 8px spacing scale, rounded radius tiers (8px / 12px / 16px).
-  - High-visibility keyboard focus rings (`var(--focus-ring)`).
-  - Smooth 150ms-250ms cubic-bezier transitions with `prefers-reduced-motion` compliance.
+- **Default Theme (Light — Warm Cream/Rose):** `#FBF3EE` canvas, `#F7EDE6` sidebar, `#FFF9F5` elevated cards, `#6E4F45` warm brown primary buttons, `#EE8472` sun coral accents, and `#3A2A25` / `#5B4A44` ink.
+- **Dark Theme (Warm Plum-Charcoal — Zero Cyan/Indigo Leakage):** `#17141C` canvas, `#1C1822` sidebar, `#211D28` cards, `#C98C78` rose-brown accent, `#EE8472` coral, and `#F6ECE7` / `#CBB9B2` ink, with dark SVG Fuji/seigaiha artwork variants.
+- **Typography & Geometry:** Self-hosted `Outfit` & `Inter` fonts (zero external CDN requests), centered `MaxWidth="880"` content layout (`MaxWidth="1040"` for Discovery), split-aligned chat bubbles, and crisp stadium capsules (`Height="56"`, `CornerRadius="28"`).
+
+*(The legacy Web/Electron CSS token file in `ui/tokens.css` & `windows-agent/` is retained only for historical reference.)*
 
 ---
 
-## 💻 Building the Windows Companion App ("AIVA Device Agent")
+## 🎙️ Jarvis-Style Voice Pipeline (Native WinUI 3 + Cloud STT/TTS)
 
-The companion app is built on **Electron 33** and packages into an NSIS Windows installer:
-
-### 1. Prerequisites:
-- Node.js 18+ (tested on Node 20.x LTS)
-- npm 9+
-
-### 2. Run in Development Mode:
-```powershell
-cd windows-agent
-npm install
-npm run start
-```
-
-### 3. Build Production Installer:
-```powershell
-cd windows-agent
-$env:CSC_IDENTITY_AUTO_DISCOVERY="false"
-npm run build
-```
-The output installer is generated at:
-`windows-agent/dist/AIVA Device Agent Setup 1.0.0.exe` (and copied to `storage/downloads/AIVA-Device-Agent-Setup-1.0.0.exe` for web distribution).
-
-### 4. Verification Screenshots:
-Automated test scripts capture all application views across dark and light themes:
-```powershell
-.\windows-agent\node_modules\electron\dist\electron.exe scripts/capture_screenshots.js
-```
-The resulting high-resolution captures are preserved in `docs/screenshots/`:
-- Auth: `login_dark.png`, `login_light.png`, `register_dark.png`, `register_light.png`, `otp_dark.png`, `otp_light.png`, `loading_dark.png`, `error_dark.png`
-- Main App: `home_dark.png`, `home_light.png`, `devices_dark.png`, `devices_light.png`, `activity_dark.png`, `activity_light.png`, `settings_dark.png`, `settings_light.png`
-
----
-
----
-
-## 🎙️ Jarvis-Style Voice Experience & Architecture (v2.0)
-
-AIVA features a high-performance, real-time voice pipeline engineered for low latency (< 1.2s to first audible sound), natural conversational rhythms, and full desktop integration.
+AIVA features a real-time voice pipeline connecting native desktop audio capture (`NAudio`) and offline Windows SAPI wake-word recognition (`WakeWordService.cs`) to cloud Groq Whisper STT + sentence-chunked Edge Neural TTS over `/api/chat/stream`:
 
 ```mermaid
 flowchart LR
-    subgraph Client ["Client (Desktop Companion & Web HUD)"]
-        VAD["Web Audio VAD
-(800ms Pause Tolerance)"] --> PTT["Push-To-Talk
-(Ctrl+Space Global)"]
-        PTT --> SM["Voice State Machine
-(IDLE/LISTENING/SPEAKING)"]
-        SM --> ORB["60fps Indigo-to-Cyan Orb
-& Live Transcript Bar"]
+    subgraph Client ["Native Windows Client (windows-app/)"]
+        WAKE["Windows SAPI Wake Word
+(Hey AIVA / Jarvis)"] --> CAPTURE["NAudio 16 kHz PCM
++ Auto-Silence VAD"]
+        PTT["Push-To-Talk
+(Ctrl+Space Global)"] --> CAPTURE
+        CAPTURE --> PLAY["Sequential MP3 Playback
++ Barge-In Support"]
     end
     subgraph Cloud ["Oracle Cloud Backend"]
         STT["Groq Whisper Large v3
-(~240ms)"]
-        ROUTER["Jarvis Intent Classifier
-& First-Sentence Chunker"]
+(/api/voice/transcribe)"]
+        ORCH["AgentOrchestrator
++ First-Sentence Chunker"]
         TTS["Microsoft Edge Neural TTS
 (PrabhatNeural / MohanNeural)"]
     end
-    Client -->|WebM Opus Stream| STT
-    STT --> ROUTER
-    ROUTER -->|Sentence 1 Stream| TTS
-    TTS -->|Zero-Latency Audio Buffer| Client
+    CAPTURE -->|Audio Stream| STT
+    STT --> ORCH
+    ORCH -->|audio_chunk SSE| TTS
+    TTS -->|audio_base64| PLAY
 ```
 
 ### Key Capabilities
-- **Low-Latency Streaming Pipeline**: First-sentence streaming synthesizes and plays audio while remaining tokens generate, slashing latency from 3.5s to under 1.2s.
-- **Single Voice State Machine**: Strict state lifecycle (`IDLE`, `LISTENING`, `PROCESSING`, `SPEAKING`, `FOLLOW_UP`, `MUTED`, `ERROR`) eliminates race conditions.
-- **Centralized Audio Session Manager**: Guaranteed resource cleanup on stop, error, logout, and window close. No leaked AudioContexts or orphan mic streams.
-- **Client-Side VAD (Voice Activity Detection)**: Real-time RMS energy analysis with 800ms natural pause tolerance so you are never cut off mid-thought.
-- **Zero-Latency Synthesized Earcons**: Web Audio oscillators provide instant (<15ms) auditory acknowledgment for wake (`ack`), action commands (`action`), standby (`sleep`), and warnings (`error`).
-- **Hands-Free Barge-In**: Interrupt AIVA at any time while it is speaking; playback halts immediately (<250ms) and listening resumes.
-- **Follow-up Window**: After AIVA speaks, stays in `FOLLOW_UP` for 6 seconds without requiring wake word repeat, allowing natural multi-turn conversations.
-- **Global Push-To-Talk Hotkey**: Press `Ctrl+Space` anywhere in Windows (even when minimized to tray) to trigger voice interaction.
-- **Strict Privacy & Security**: Audio is processed entirely in ephemeral in-memory buffers; raw audio is NEVER persisted to disk. Client bundles contain zero private API keys. Destructive actions (shutdown, restart, delete) require verbal confirmation ("Say 'confirm' to shut down").
+- **First-Sentence Audio Chunking:** `/api/chat/stream` emits sequential `audio_chunk` SSE events as sentences finish streaming rather than waiting for full LLM completion.
+- **Offline Wake Word & Global Push-To-Talk:** Supports `"Hey AIVA"` / `"Jarvis"` via Windows SAPI (`WakeWordService.cs`) plus global `Ctrl+Space` (`NativeTrayService.cs`).
+- **Voice Troubleshooting:** If microphone audio or playback fails on Windows, verify *Settings > Privacy & Security > Microphone*. The Oracle Cloud VM is headless and streams synthesized audio strictly to clients.
 
-### Voice Settings & Diagnostics
-- **Modes**:
-  - `Adaptive`: Smart conversational turn-taking with 6s follow-up window.
-  - `Push-to-Talk`: Triggered via global hotkey (`Ctrl+Space`) or UI mic button.
-  - `Muted`: Completely disables microphone input and voice synthesis.
-- **Voices**: `en-IN-PrabhatNeural` (English / Tenglish) and `te-IN-MohanNeural` (Telugu script).
-
-### Voice Troubleshooting
-1. **Microphone permission blocked**: Verify microphone permission in browser settings or Windows Privacy Settings (*Settings > Privacy & Security > Microphone > Allow apps to access your microphone*).
-2. **Audio playback blocked by browser**: Click anywhere on the Web HUD once to satisfy the browser's autoplay policy.
-3. **Headless Linux Server**: The Oracle Cloud VM is headless; local server audio playback is safely bypassed, streaming synthesized audio directly to the desktop client.
-
-## 🧪 Automated Testing
-Run the complete test suite (unit tests, security tests, API tests, and WebSocket e2e flow):
+## 🧪 Automated Testing & CLI Checks
+Run Discovery tests locally or on Oracle VM:
 ```bash
-python -m unittest discover tests
+python -m pytest tests/test_discovery_mode.py -v
 ```
-
----
-
-## 💬 Example Commands
-
-| Command Type | Example Input | Execution Behavior |
-| :--- | :--- | :--- |
-| **Casual Conversation** | `"Hello AIVA, how are you today?"` | Fast conversational LLM response via Groq with conversation context. |
-| **Compound Site Search** | `"open youtube, search for python"` | Instantly opens Chrome to `https://www.youtube.com/results?search_query=python`. |
-| **Desktop Application** | `"open notepad"` | Launches Windows Notepad application asynchronously. |
-| **Web Research** | `"research latest artificial intelligence news"` | Executes Tavily search, synthesizes research via LLM, and stores facts in knowledge memory. |
-| **Persistent User Memory** | `"Remember my name is Charan"` | Saves user fact into `memory/user_memory.json` for future conversations. |
+Run the Discovery pipeline dry-run (no database writes):
+```bash
+python -m core.discovery.cli --dry-run --topic "voice assistant conversation design" --max-pages 3
+```
+Run the .NET 8 client unit tests:
+```powershell
+dotnet test windows-app/tests/Aiva.Core.Tests/Aiva.Core.Tests.csproj
+```
 
 ---
 
 ## 📖 System Context & LLM Ingestion
-For Claude and other LLM prompt generation, reference the complete, living architectural specification in [`docs/AIVA_SYSTEM_CONTEXT.md`](file:///d:/aiva/docs/AIVA_SYSTEM_CONTEXT.md). This file is automatically updated with each system revision.
+For full architectural, protocol, and continuity context when starting new LLM sessions, read [`docs/AIVA_SYSTEM_CONTEXT.md`](file:///d:/aiva/docs/AIVA_SYSTEM_CONTEXT.md) and [`AIVA_CONVERSATION_CONTEXT.md`](file:///d:/aiva/AIVA_CONVERSATION_CONTEXT.md).

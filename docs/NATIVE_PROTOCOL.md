@@ -118,7 +118,9 @@ Mirrors `windows-agent/src/main/executor.js` & `permissions.js`. Every command e
   - `GET|POST /api/settings` (merges persisted user settings JSON).
   - `GET /api/status` (backend health/models) & `GET /api/telemetry?hours=24` (request counts, latencies, tool breakdown).
 - **App Releases & Auto-Update:**
-  - `GET /api/releases/latest` -> `{"updated_at", "platforms": {"windows": {"version", "filename", "url", "size_bytes", "size_human", "sha256", "release_date", "requirements", "notes"}, "android": {...}}}`.
+  - `GET /api/releases/latest` -> reads `storage/downloads/latest.json`: `{"updated_at", "platforms": {"windows": {"version", "filename", "url", "size_bytes", "size_human", "sha256", "release_date", "requirements", "notes"}, "android": {...}}}`.
+- **Discovery Mode (`/discovery/*` and `/api/discovery/*`, detailed in `docs/DISCOVERY_MODE.md`):**
+  - `POST /discovery/toggle` (`{"enabled": bool}`), `GET /discovery/status`, `POST /discovery/run-now` (`{"topic"?: str}`), `GET /discovery/items` (`?status=&kind=&q=`), `PATCH|DELETE /discovery/items/<id>`, `GET|POST|DELETE /discovery/topics`, and `GET /discovery/runs`. All require JWT Bearer + active verified account (`gate_state == "active"`).
 
 ---
 
@@ -143,6 +145,7 @@ Mirrors `windows-agent/src/main/executor.js` & `permissions.js`. Every command e
 | **Home** | **Supported** | Uses `/api/chat`, `/api/chat/stream`, `/api/voice/transcribe`, `/api/devices`, and `/api/history`. |
 | **Chat** | **Supported** | Full SSE streaming chat, Edge TTS audio playback, Whisper dictation, wake-word, feedback, and history (`/api/history`). |
 | **Devices** | **Supported** | Real `/api/devices` (with rename/revoke), `/api/auth/me`, `/api/devices/audit-logs`, and live `/ws/device` status. |
+| **Discovery** | **Supported** | Wired to `/discovery/status`, `/discovery/toggle`, `/discovery/run-now`, `/discovery/items`, `/discovery/topics`, `/discovery/runs` (`DiscoveryView.xaml` + `AivaApiClient.Discovery.cs`). |
 | **Memory** *(also reachable via Settings / Home)* | **Supported** | `/api/memory`, `/api/reminders`, `/api/memory/settings`, `/api/memory/export`, `/api/memory/forget-all`. |
 | **Settings** | **Supported** | `/api/settings`, `/api/memory/settings`, `/api/whatsapp/*` personal number linking & contacts, local tray/startup/permissions, and Help/Updates (`/api/releases/latest`). |
 | **Projects** | **Unsupported (No HTTP routes)** | Build clean honest **"Coming soon"** empty state (no fake projects or fabricated numbers). |

@@ -116,7 +116,6 @@ public sealed partial class MainShellViewModel : ObservableObject
     [RelayCommand]
     public void NavigateTo(AppSection section)
     {
-        CurrentSection = section;
         switch (section)
         {
             case AppSection.Projects:
@@ -132,6 +131,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                 ComingSoonSubtitle = "The live tools registry endpoint is not exposed separately yet. Device capabilities are configurable under Settings.";
                 break;
         }
+        CurrentSection = section;
     }
 
     public ThemePreference ToggleLightDark(bool currentlyDark)

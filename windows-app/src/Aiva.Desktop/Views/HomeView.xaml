@@ -5,7 +5,7 @@
     x:Name="Root">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <Grid Padding="28,12,28,32" MaxWidth="1040">
+        <Grid Padding="0,8,0,28" HorizontalAlignment="Stretch">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -13,12 +13,10 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- 1. Hero Fuji Scene (3 SVG layers ported from aiva-hero.html + native cloud animation) -->
+            <!-- 1. Hero Fuji Scene (3 SVG layers + drifting clouds) -->
             <Grid Grid.Row="0" Height="230" Margin="0,0,0,-8">
-                <!-- Far Hills -->
                 <Image x:Name="BackHillsImage" Stretch="UniformToFill" VerticalAlignment="Bottom" Height="115" />
 
-                <!-- Sun, Fuji, Torii + Drifting Clouds -->
                 <Grid HorizontalAlignment="Center" VerticalAlignment="Bottom" Width="640" Height="210" Margin="0,0,0,18">
                     <Image x:Name="FujiImage" Stretch="Uniform" VerticalAlignment="Bottom" />
                     <Image x:Name="CloudsImage" Stretch="Uniform" VerticalAlignment="Bottom">
@@ -28,20 +26,35 @@
                     </Image>
                 </Grid>
 
-                <!-- Near Hills -->
                 <Image x:Name="FrontHillsImage" Stretch="UniformToFill" VerticalAlignment="Bottom" Height="56" />
 
-                <!-- Wordmark + Rule-Flanked Tagline anchored cleanly over mountain base -->
+                <!-- Wordmark + Version Badge + Rule-Flanked Tagline -->
                 <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,6">
-                    <TextBlock
-                        Text="AIVA"
-                        FontFamily="{StaticResource AivaDisplayFont}"
-                        FontWeight="Light"
-                        FontSize="42"
-                        CharacterSpacing="420"
-                        Foreground="{ThemeResource TextPrimaryBrush}"
-                        HorizontalAlignment="Center"
-                        Margin="16,0,0,4" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10" Margin="16,0,0,4">
+                        <TextBlock
+                            Text="AIVA"
+                            FontFamily="{StaticResource AivaDisplayFont}"
+                            FontWeight="Light"
+                            FontSize="42"
+                            CharacterSpacing="420"
+                            Foreground="{ThemeResource TextPrimaryBrush}"
+                            VerticalAlignment="Center" />
+                        <Border
+                            CornerRadius="11"
+                            Padding="9,3"
+                            Background="{ThemeResource CardSubtleBrush}"
+                            BorderBrush="{ThemeResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            VerticalAlignment="Center">
+                            <TextBlock
+                                x:Name="HeroVersionBadge"
+                                Text="2.0"
+                                FontFamily="{StaticResource AivaSansFont}"
+                                FontSize="12.5"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource AccentBrownBrush}" />
+                        </Border>
+                    </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12">
                         <Border Width="34" Height="1" Background="{ThemeResource DividerLineBrush}" VerticalAlignment="Center" />
                         <TextBlock
@@ -55,17 +68,24 @@
                 </StackPanel>
             </Grid>
 
-            <!-- 2. Command Input Bar (Sparkle + TextBox + Prominent Mic + Brown Send) -->
+            <!-- 2. Concentric 56px Command Capsule (7px inset + 40px concentric circles) -->
             <Border
+                x:Name="CommandBarBorder"
                 Grid.Row="1"
-                MaxWidth="690"
-                Margin="0,18,0,26"
-                Padding="14,8,10,8"
-                Background="{ThemeResource CardHoverBackgroundBrush}"
-                BorderBrush="{ThemeResource BorderSubtleBrush}"
+                Height="56"
+                MaxWidth="780"
+                HorizontalAlignment="Stretch"
+                Margin="32,16,32,24"
+                Padding="18,7,7,7"
+                Background="{ThemeResource CommandBarSurfaceBrush}"
+                BorderBrush="{ThemeResource StrongBorderBrush}"
                 BorderThickness="1"
-                CornerRadius="999">
-                <Grid ColumnSpacing="10">
+                CornerRadius="28"
+                Translation="0,0,10">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
+                <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -73,62 +93,47 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Sparkle SVG Icon -->
                     <PathIcon
                         Grid.Column="0"
-                        Margin="6,0,2,0"
+                        Margin="4,0,4,0"
                         Foreground="{ThemeResource AccentBrownBrush}"
                         Data="M12,2 L14.4,9.6 L22,12 L14.4,14.4 L12,22 L9.6,14.4 L2,12 L9.6,9.6 Z"
-                        Width="18" Height="18" />
+                        Width="17" Height="17" />
 
                     <TextBox
                         x:Name="CommandInputBox"
                         Grid.Column="1"
+                        Style="{StaticResource ComposerTextBoxStyle}"
                         PlaceholderText="Give a command to AIVA..."
-                        BorderThickness="0"
-                        Background="Transparent"
-                        FontFamily="{StaticResource AivaSansFont}"
                         FontSize="15"
-                        Foreground="{ThemeResource TextPrimaryBrush}"
-                        VerticalAlignment="Center"
+                        GotFocus="CommandInputBox_GotFocus"
+                        LostFocus="CommandInputBox_LostFocus"
                         KeyDown="CommandInputBox_KeyDown" />
 
-                    <!-- Prominent Voice-First Microphone Button -->
                     <Button
                         x:Name="ProminentMicButton"
                         Grid.Column="2"
-                        Width="46" Height="46"
-                        CornerRadius="999"
-                        Padding="0"
-                        Background="{ThemeResource PlaceholderBgBrush}"
-                        BorderBrush="{ThemeResource SunCoralBrush}"
-                        BorderThickness="1.5"
+                        Style="{StaticResource CircularCommandButtonStyle}"
                         ToolTipService.ToolTip="Speak to AIVA (Ctrl+Space)"
                         AutomationProperties.Name="Start voice command"
                         Click="ProminentMicButton_Click">
-                        <FontIcon Glyph="&#xE720;" FontSize="19" Foreground="{ThemeResource AccentBrownBrush}" />
+                        <FontIcon Glyph="&#xE720;" FontSize="17" />
                     </Button>
 
-                    <!-- Primary Brown Send Button -->
                     <Button
                         x:Name="SendCommandButton"
                         Grid.Column="3"
-                        Width="46" Height="46"
-                        CornerRadius="999"
-                        Padding="0"
-                        Background="{ThemeResource AccentBrownBrush}"
-                        Foreground="{ThemeResource AccentForegroundBrush}"
-                        BorderThickness="0"
+                        Style="{StaticResource PrimaryCircularButtonStyle}"
                         ToolTipService.ToolTip="Send command"
                         AutomationProperties.Name="Send command"
                         Click="SendCommandButton_Click">
-                        <FontIcon Glyph="&#xE724;" FontSize="17" />
+                        <FontIcon Glyph="&#xE724;" FontSize="15" />
                     </Button>
                 </Grid>
             </Border>
 
-            <!-- 3. Four Quick-Action Cards (Automate, Create, Analyze, Build) with Seigaiha Corner Waves -->
-            <Grid Grid.Row="2" MaxWidth="820" ColumnSpacing="14" Margin="0,0,0,22">
+            <!-- 3. Four Quick-Action Cards (Single-surface InteractiveCardButtonStyle + Icon Badges) -->
+            <Grid Grid.Row="2" MaxWidth="880" HorizontalAlignment="Stretch" ColumnSpacing="14" Margin="32,0,32,20">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
@@ -136,103 +141,101 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Button Grid.Column="0" Click="QuickPrompt_Click" Tag="Help me automate a daily workflow or scheduled reminder."
-                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="0" Background="Transparent" BorderThickness="0">
-                    <Border Style="{StaticResource AivaCardBorderStyle}" Padding="0" Height="118" HorizontalAlignment="Stretch">
-                        <Grid>
-                            <Image x:Name="WaveBg0" Source="ms-appx:///Assets/Images/wave-corner.svg" Height="42" Stretch="Uniform" VerticalAlignment="Bottom" Opacity="0.55" />
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" Margin="12">
-                                <FontIcon Glyph="&#xE945;" FontSize="20" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Automate" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14.5" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+                <Button Grid.Column="0" Height="118" Style="{StaticResource InteractiveCardButtonStyle}" Click="QuickPrompt_Click" Tag="Help me automate a daily workflow or scheduled reminder.">
+                    <Grid>
+                        <Image x:Name="WaveBg0" Source="ms-appx:///Assets/Images/wave-corner.svg" Height="42" Stretch="Uniform" VerticalAlignment="Bottom" Opacity="0.5" />
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Margin="12">
+                            <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource CardSubtleBrush}" HorizontalAlignment="Center">
+                                <FontIcon Glyph="&#xE945;" FontSize="17" Foreground="{ThemeResource AccentBrownBrush}" />
+                            </Border>
+                            <TextBlock Text="Automate" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
                 </Button>
 
-                <Button Grid.Column="1" Click="QuickPrompt_Click" Tag="Help me draft or create a clear, structured document."
-                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="0" Background="Transparent" BorderThickness="0">
-                    <Border Style="{StaticResource AivaCardBorderStyle}" Padding="0" Height="118" HorizontalAlignment="Stretch">
-                        <Grid>
-                            <Image Source="ms-appx:///Assets/Images/wave-corner.svg" Height="42" Stretch="Uniform" VerticalAlignment="Bottom" Opacity="0.55" />
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" Margin="12">
-                                <FontIcon Glyph="&#xE70F;" FontSize="20" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Create" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14.5" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+                <Button Grid.Column="1" Height="118" Style="{StaticResource InteractiveCardButtonStyle}" Click="QuickPrompt_Click" Tag="Help me draft or create a clear, structured document.">
+                    <Grid>
+                        <Image x:Name="WaveBg1" Source="ms-appx:///Assets/Images/wave-corner.svg" Height="42" Stretch="Uniform" VerticalAlignment="Bottom" Opacity="0.5" />
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Margin="12">
+                            <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource CardSubtleBrush}" HorizontalAlignment="Center">
+                                <FontIcon Glyph="&#xE70F;" FontSize="17" Foreground="{ThemeResource AccentBrownBrush}" />
+                            </Border>
+                            <TextBlock Text="Create" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
                 </Button>
 
-                <Button Grid.Column="2" Click="QuickPrompt_Click" Tag="Analyze my recent files and summarize the key points."
-                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="0" Background="Transparent" BorderThickness="0">
-                    <Border Style="{StaticResource AivaCardBorderStyle}" Padding="0" Height="118" HorizontalAlignment="Stretch">
-                        <Grid>
-                            <Image Source="ms-appx:///Assets/Images/wave-corner.svg" Height="42" Stretch="Uniform" VerticalAlignment="Bottom" Opacity="0.55" />
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" Margin="12">
-                                <FontIcon Glyph="&#xE9D2;" FontSize="20" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Analyze" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14.5" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+                <Button Grid.Column="2" Height="118" Style="{StaticResource InteractiveCardButtonStyle}" Click="QuickPrompt_Click" Tag="Analyze my recent files and summarize the key points.">
+                    <Grid>
+                        <Image x:Name="WaveBg2" Source="ms-appx:///Assets/Images/wave-corner.svg" Height="42" Stretch="Uniform" VerticalAlignment="Bottom" Opacity="0.5" />
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Margin="12">
+                            <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource CardSubtleBrush}" HorizontalAlignment="Center">
+                                <FontIcon Glyph="&#xE9D2;" FontSize="17" Foreground="{ThemeResource AccentBrownBrush}" />
+                            </Border>
+                            <TextBlock Text="Analyze" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
                 </Button>
 
-                <Button Grid.Column="3" Click="QuickPrompt_Click" Tag="Help me plan and build a new task step by step."
-                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="0" Background="Transparent" BorderThickness="0">
-                    <Border Style="{StaticResource AivaCardBorderStyle}" Padding="0" Height="118" HorizontalAlignment="Stretch">
-                        <Grid>
-                            <Image Source="ms-appx:///Assets/Images/wave-corner.svg" Height="42" Stretch="Uniform" VerticalAlignment="Bottom" Opacity="0.55" />
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" Margin="12">
-                                <FontIcon Glyph="&#xE943;" FontSize="20" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Build" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14.5" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+                <Button Grid.Column="3" Height="118" Style="{StaticResource InteractiveCardButtonStyle}" Click="QuickPrompt_Click" Tag="Help me plan and build a new task step by step.">
+                    <Grid>
+                        <Image x:Name="WaveBg3" Source="ms-appx:///Assets/Images/wave-corner.svg" Height="42" Stretch="Uniform" VerticalAlignment="Bottom" Opacity="0.5" />
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Margin="12">
+                            <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource CardSubtleBrush}" HorizontalAlignment="Center">
+                                <FontIcon Glyph="&#xE943;" FontSize="17" Foreground="{ThemeResource AccentBrownBrush}" />
+                            </Border>
+                            <TextBlock Text="Build" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
                 </Button>
             </Grid>
 
-            <!-- 4. Bottom Row: Connected Devices (Real Online/Offline) + Recent Sessions (Real History) -->
-            <Grid Grid.Row="3" MaxWidth="820" ColumnSpacing="16">
+            <!-- 4. Bottom Row: Connected Devices + Recent Sessions -->
+            <Grid Grid.Row="3" MaxWidth="880" HorizontalAlignment="Stretch" ColumnSpacing="16" Margin="32,0,32,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Button Grid.Column="0" Click="OpenDevices_Click" HorizontalAlignment="Stretch" Padding="0" Background="Transparent" BorderThickness="0">
-                    <Border Style="{StaticResource AivaCardBorderStyle}" HorizontalAlignment="Stretch">
-                        <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <FontIcon Grid.Column="0" Glyph="&#xE7F8;" FontSize="20" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="Connected Devices" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock x:Name="ConnectedDevicesSummary" Text="No devices checked yet" FontFamily="{StaticResource AivaSansFont}" FontSize="12.5" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                <Button Grid.Column="0" Style="{StaticResource InteractiveCardButtonStyle}" Padding="18,16" Click="OpenDevices_Click">
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Width="38" Height="38" CornerRadius="19" Background="{ThemeResource CardSubtleBrush}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE7F8;" FontSize="17" Foreground="{ThemeResource TextSecondaryBrush}" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="Connected Devices" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="ConnectedDevicesSummary" Text="No devices checked yet" FontFamily="{StaticResource AivaSansFont}" FontSize="12.5" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <Border Grid.Column="2" CornerRadius="12" Padding="10,4" Background="{ThemeResource CardSubtleBrush}" BorderBrush="{ThemeResource BorderSubtleBrush}" BorderThickness="1" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Ellipse x:Name="DeviceStatusDot" Width="7" Height="7" Fill="{ThemeResource StatusOfflineBrush}" VerticalAlignment="Center" />
+                                <TextBlock x:Name="DeviceStatusWord" Text="Offline" FontFamily="{StaticResource AivaSansFont}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextSecondaryBrush}" />
                             </StackPanel>
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Ellipse x:Name="DeviceStatusDot" Width="8" Height="8" Fill="{ThemeResource StatusOfflineBrush}" />
-                                <TextBlock x:Name="DeviceStatusWord" Text="Offline" FontFamily="{StaticResource AivaSansFont}" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TextSecondaryBrush}" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+                        </Border>
+                    </Grid>
                 </Button>
 
-                <Button Grid.Column="1" Click="OpenRecentSessions_Click" HorizontalAlignment="Stretch" Padding="0" Background="Transparent" BorderThickness="0">
-                    <Border Style="{StaticResource AivaCardBorderStyle}" HorizontalAlignment="Stretch">
-                        <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <FontIcon Grid.Column="0" Glyph="&#xE81C;" FontSize="20" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="Recent Sessions" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock x:Name="RecentSessionsSummary" Text="No sessions loaded yet" FontFamily="{StaticResource AivaSansFont}" FontSize="12.5" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        </Grid>
-                    </Border>
+                <Button Grid.Column="1" Style="{StaticResource InteractiveCardButtonStyle}" Padding="18,16" Click="OpenRecentSessions_Click">
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Width="38" Height="38" CornerRadius="19" Background="{ThemeResource CardSubtleBrush}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE81C;" FontSize="17" Foreground="{ThemeResource TextSecondaryBrush}" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="Recent Sessions" FontFamily="{StaticResource AivaSansFont}" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="RecentSessionsSummary" Text="No sessions loaded yet" FontFamily="{StaticResource AivaSansFont}" FontSize="12.5" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    </Grid>
                 </Button>
             </Grid>
         </Grid>

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Aiva.Desktop.Helpers;
 
 namespace Aiva.Desktop.Services;
 
@@ -64,7 +65,7 @@ public sealed class NativeTrayService : IDisposable
         nid.uFlags = NifMessage | NifIcon | NifTip;
         nid.uCallbackMessage = WmTrayIcon;
         nid.hIcon = _hIcon;
-        nid.szTip = "AIVA (Offline)";
+        nid.szTip = $"{AppVersionInfo.AppDisplayName} (Offline)";
         _iconAdded = Shell_NotifyIcon(NimAdd, ref nid);
 
         // Register global Ctrl+Space PTT hotkey
@@ -78,7 +79,7 @@ public sealed class NativeTrayService : IDisposable
         if (!_iconAdded) return;
         var nid = CreateBaseNotifyData();
         nid.uFlags = NifTip;
-        var tip = $"AIVA ({statusLine}{(isPaused ? " - Paused" : "")})";
+        var tip = $"{AppVersionInfo.AppDisplayName} ({statusLine}{(isPaused ? " - Paused" : "")})";
         nid.szTip = tip.Length > 120 ? tip[..120] : tip;
         Shell_NotifyIcon(NimModify, ref nid);
     }
@@ -132,10 +133,10 @@ public sealed class NativeTrayService : IDisposable
         IntPtr menu = CreatePopupMenu();
         try
         {
-            AppendMenu(menu, 0x00000001 /* MF_GRAYED */, 0, $"AIVA — {_statusLine}");
+            AppendMenu(menu, 0x00000001 /* MF_GRAYED */, 0, $"{AppVersionInfo.AppDisplayName} — {_statusLine}");
             AppendMenu(menu, 0x00000800 /* MF_SEPARATOR */, 0, null);
             AppendMenu(menu, 0, CmdVoice, "Voice Command (Ctrl+Space)");
-            AppendMenu(menu, 0, CmdOpen, "Open AIVA");
+            AppendMenu(menu, 0, CmdOpen, $"Open {AppVersionInfo.AppDisplayName}");
             AppendMenu(menu, _isPaused ? 0x00000008u : 0u, CmdTogglePause, _isPaused ? "Resume Device Control" : "Pause Device Control");
             AppendMenu(menu, 0, CmdSettings, "Permissions & Settings");
             AppendMenu(menu, 0, CmdReconnect, "Reconnect WebSocket");
