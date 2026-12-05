@@ -135,39 +135,13 @@ class TestJarvisPhase4TiersWhatsappDevice(unittest.TestCase):
         dev = dm.register_device(self.uid, "Charan Laptop")
         dc = DeviceChannel(db=self.db, device_manager=dm)
 
-        # Dispatch while offline offers to queue
+        # v1 returns offline immediately with last_seen (no auto-queueing)
         off_res = asyncio.run(dc.dispatch_command(self.uid, "system_power", {"power_action": "lock"}))
         self.assertEqual(off_res["status"], "offline")
         self.assertEqual(off_res["error"], "device_offline")
-        self.assertTrue(off_res["can_queue"])
-        self.assertIn("queue", off_res["message"].lower())
-
-        # Queue action via queue_device_action tool
-        reg = ToolRegistry()
-        fake_kernel = MagicMock()
-        fake_kernel.device_channel = dc
-        register_builtin_tools(reg, kernel=fake_kernel, db=self.db)
-        q_res = asyncio.run(
-            reg.execute(
-                "queue_device_action",
-                {"action": "system_power", "params": {"power_action": "lock"}},
-                ToolContext(user_id=self.uid),
-            )
-        )
-        self.assertEqual(q_res["status"], "success")
-        self.assertEqual(len(dc.list_queued_actions(self.uid)), 1)
-
-        # Simulate device reconnect -> queued actions auto-flushed over WebSocket
-        _ok, _msg, reg_data = dev
-        dev_record = reg_data["device"]
-        sent_frames = []
-        fake_ws = MagicMock()
-        fake_ws.send = lambda payload: sent_frames.append(json.loads(payload))
-        flushed = dc.flush_queued_actions(dev_record["id"], self.uid, ws=fake_ws, device_name="Charan Laptop")
-        self.assertEqual(flushed, 1)
-        self.assertEqual(sent_frames[0]["type"], "command")
-        self.assertEqual(sent_frames[0]["action"], "system_power")
-        self.assertEqual(dc.list_queued_actions(self.uid), [])
+        self.assertEqual(off_res["error_code"], "DEVICE_OFFLINE")
+        self.assertIsNotNone(off_res.get("last_seen"))
+        self.assertIn("offline", off_res["message"].lower())
 
 
 if __name__ == "__main__":

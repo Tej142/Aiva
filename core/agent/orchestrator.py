@@ -282,14 +282,33 @@ class AgentOrchestrator:
         device_name: Optional[str],
         turn_origin: str,
     ) -> Dict[str, Any]:
-        """Step 1 (PERCEIVE): Attach user, channel, timestamp, and device connectivity."""
+        """Step 1 (PERCEIVE): Attach user, channel, timestamp, and live device capabilities/state."""
         device_online: Optional[bool] = None
+        devices_summary: List[Dict[str, Any]] = []
         if self.device_channel is not None:
             try:
                 if hasattr(self.device_channel, "is_device_online"):
                     device_online = bool(self.device_channel.is_device_online(user_id=user_id, device_name=device_name))
                 elif hasattr(self.device_channel, "has_connected_device"):
                     device_online = bool(self.device_channel.has_connected_device(user_id))
+                if user_id and hasattr(self.device_channel, "device_manager"):
+                    online_ids = {d["id"] for d in (self.device_channel.get_online_devices_for_user(user_id) or [])}
+                    for d in (self.device_channel.device_manager.list_devices(user_id) or []):
+                        is_on = d["id"] in online_ids
+                        caps = (
+                            self.device_channel.get_device_tools(d["id"])
+                            if hasattr(self.device_channel, "get_device_tools")
+                            else (d.get("capabilities") or [])
+                        )
+                        devices_summary.append({
+                            "id": d["id"],
+                            "name": d.get("name", ""),
+                            "platform": d.get("platform", ""),
+                            "online": is_on,
+                            "last_seen": d.get("last_seen"),
+                            "state": d.get("state") or {},
+                            "tools": [c.get("name") for c in caps if isinstance(c, dict) and c.get("name")],
+                        })
             except Exception:
                 device_online = None
         return {
@@ -299,6 +318,7 @@ class AgentOrchestrator:
             "time": datetime.now().astimezone().isoformat(timespec="seconds"),
             "device_name": device_name or "",
             "device_online": device_online,
+            "devices": devices_summary,
             "turn_origin": turn_origin,
         }
 
@@ -401,6 +421,24 @@ class AgentOrchestrator:
                 f"\nContext: time={perception.get('time', '')} "
                 f"channel={perception.get('channel', channel)} device={dev_str}"
             )
+            devs = perception.get("devices") or []
+            if devs:
+                dev_lines = []
+                for d in devs[:8]:
+                    st = d.get("state") or {}
+                    locked_txt = f" locked={bool(st.get('locked'))}" if "locked" in st else ""
+                    bat = st.get("battery")
+                    bat_txt = f" battery={bat.get('percent')}%" if isinstance(bat, dict) and "percent" in bat else ""
+                    tools_txt = ",".join((d.get("tools") or [])[:30]) or "none"
+                    dev_lines.append(
+                        f"- {d.get('name')} ({d.get('platform')}, id={d.get('id')[:8]}): "
+                        f"status={'online' if d.get('online') else 'offline'}{locked_txt}{bat_txt}; tools=[{tools_txt}]"
+                    )
+                percep_line += (
+                    "\n<devices>\n"
+                    + "\n".join(dev_lines)
+                    + "\nIf a target device is offline, asleep, or locked (PC_LOCKED), tell the user clearly.\n</devices>"
+                )
 
         hints_block = ""
         if include_memory and self.memory_engine and user_id and hasattr(self.memory_engine, "match_procedure"):
@@ -822,6 +860,7 @@ class AgentOrchestrator:
         tools_used: List[str] = []
         tool_result_blocks: List[str] = []
         collected_sources: List[Dict[str, Any]] = []
+        collected_artifacts: List[Dict[str, Any]] = []
         ref_id: Optional[str] = None
         tool_time_ms = 0.0
         first_token_ms = 0.0
@@ -1140,6 +1179,11 @@ class AgentOrchestrator:
                         if res.get("url") and res.get("status") == "success":
                             collected_sources.append({"title": res.get("title") or res["url"], "url": res["url"]})
 
+                    if isinstance(res.get("artifacts"), list):
+                        for art in res["artifacts"]:
+                            if isinstance(art, dict) and art not in collected_artifacts:
+                                collected_artifacts.append(art)
+
                     is_untrusted = bool(getattr(spec, "untrusted_result", False))
                     if is_untrusted and tc.name in ("whatsapp_read", "whatsapp_read_messages", "whatsapp_search", "web_fetch"):
                         untrusted_taint = True
@@ -1272,6 +1316,7 @@ class AgentOrchestrator:
             "tier": current_tier,
             "tag": tag,
             "tools": tools_used,
+            "artifacts": collected_artifacts,
             "route": "task" if tools_used else "conversation",
             "intent": understand_dec.intent if understand_dec else tag,
             "should_continue": True,

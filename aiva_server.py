@@ -31,6 +31,7 @@ from services.database_service import DatabaseService
 from services.auth_service import AuthService
 from services.device_manager import DeviceManager
 from services.device_channel import DeviceChannel
+from services.artifact_service import ArtifactService
 from services.whatsapp_config import get_wa_config, is_admin_user, mask_phone
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -49,6 +50,7 @@ db = DatabaseService()
 auth_service = AuthService(db)
 device_manager = DeviceManager(db)
 device_channel = DeviceChannel(db, device_manager)
+artifact_service = ArtifactService(db)
 
 _fallback_memory_engine = None
 _memory_engine_lock = threading.RLock()
@@ -277,15 +279,20 @@ def get_authenticated_user():
                                 return None
                         except (TypeError, ValueError):
                             return None
+                    user = dict(user)
+                    user["_auth_device_id"] = payload.get("did") or ""
+                    user["_otp_at"] = payload.get("otp_at")
                     return user
 
     # Fallback 1: Device token header
     device_token = request.headers.get("X-Device-Token") or request.args.get("device_token")
     if device_token:
-        device = device_manager.get_device_by_token(device_token)
-        if device and device.get("user_id"):
+        device = device_manager.verify_device_token(device_token)
+        if device and device.get("user_id") and device.get("approved", True):
             user = db.get_user_by_id(device["user_id"])
             if user and user.get("is_active", 1) and user.get("gate_state", "active") not in ("blocked", "revoked"):
+                user = dict(user)
+                user["_auth_device_id"] = device["id"]
                 return user
 
     return None
@@ -664,6 +671,7 @@ def _build_chat_response_payload(
     if tts_first_audio_ms > 0 and "tts_first_audio_ms" not in timings:
         timings["tts_first_audio_ms"] = round(tts_first_audio_ms, 1)
 
+    artifacts = list(result.get("artifacts") or [])
     active_path = str(path or result.get("path") or ("agent_core" if is_agent_core_enabled() else "legacy"))
     payload = {
         "status": "success",
@@ -671,6 +679,7 @@ def _build_chat_response_payload(
         "response": reply_text,
         "speech_text": result.get("speech_text") or _clean_for_speech(reply_text),
         "sources": clean_sources,
+        "artifacts": artifacts,
         "route": result.get("route", "general"),
         "tag": result.get("tag") or ("task" if tools else "conversation"),
         "tier": int(result.get("tier", _infer_legacy_tier(result.get("route", "general")))),
@@ -681,7 +690,7 @@ def _build_chat_response_payload(
     }
 
     screenshot_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "storage", "last_screenshot.png")
-    if os.path.exists(screenshot_path) and (
+    if not artifacts and os.path.exists(screenshot_path) and (
         "screen" in msg.lower() or "shot" in msg.lower() or "screenshot" in tools
     ):
         with open(screenshot_path, "rb") as img_file:
@@ -1326,21 +1335,58 @@ def register_device(user):
     name = data.get("name") or "Windows PC"
     platform_str = data.get("platform") or "windows"
     app_version = data.get("app_version") or "1.0.0"
+    capabilities = data.get("capabilities", data.get("tools"))
+    state = data.get("state") if isinstance(data.get("state"), dict) else {}
+
+    existing = device_manager.list_devices(user["id"])
+    approved_existing = [d for d in existing if d.get("approved", True)]
+    otp_at = user.get("_otp_at")
+    otp_window = float(os.getenv("AIVA_OTP_APPROVAL_WINDOW_S", "900"))
+    recent_otp = bool(otp_at and (time.time() - float(otp_at)) <= otp_window)
+    require_approval_flag = os.getenv("AIVA_REQUIRE_NEW_DEVICE_APPROVAL", "true").strip().lower() not in ("0", "false", "no")
+    explicit_require = bool(data.get("require_approval", False))
+
+    should_require_approval = bool(
+        approved_existing and (explicit_require or (require_approval_flag and not recent_otp))
+    )
 
     success, msg, result = device_manager.register_device(
         user_id=user["id"],
         name=name,
         platform=platform_str,
-        app_version=app_version
+        app_version=app_version,
+        capabilities=capabilities,
+        state=state,
+        approved=not should_require_approval,
     )
     if not success:
         return jsonify({"status": "error", "message": msg}), 400
 
+    device = result["device"]
+    device_tokens = None
+    if device.get("approved", True):
+        device_tokens = auth_service.generate_tokens(
+            user["id"],
+            user["email"],
+            token_version=int(user.get("token_version", 1) or 1),
+            device_id=device["id"],
+            otp_verified_at=int(otp_at) if otp_at else None,
+        )
+    else:
+        _deliver_to_hud(user["id"], {
+            "type": "device_approval_requested",
+            "device": device,
+            "approval": result.get("approval"),
+        })
+
     return jsonify({
         "status": "success",
         "message": msg,
-        "device": result["device"],
-        "device_token": result["device_token"]
+        "device": device,
+        "device_token": result["device_token"],
+        "tokens": device_tokens,
+        "requires_approval": result.get("requires_approval", False),
+        "approval": result.get("approval"),
     }), 201
 
 
@@ -1362,27 +1408,283 @@ def rename_device(user, device_id):
 @app.route("/api/devices/<device_id>", methods=["DELETE"])
 @require_auth
 def revoke_device(user, device_id):
-    # Terminate active socket connection if open
-    with device_channel._channel_lock:
-        ws = device_channel._connections.get(device_id)
-        if ws:
-            try:
-                ws.send(json.dumps({
-                    "v": 1,
-                    "type": "revoked",
-                    "message": "Device token has been revoked by user."
-                }))
-                ws.close(reason="Device revoked")
-            except Exception:
-                pass
-            device_channel._connections.pop(device_id, None)
-            device_channel._device_user_map.pop(device_id, None)
-
+    device_channel.disconnect_device(device_id, reason="revoked")
     success, msg = device_manager.revoke_device(device_id=device_id, user_id=user["id"])
     if not success:
         return jsonify({"status": "error", "message": msg}), 404
 
     return jsonify({"status": "success", "message": msg})
+
+
+@app.route("/api/devices/approvals", methods=["GET"])
+@require_auth
+def list_device_approvals(user):
+    pending = db.list_pending_device_approvals(user["id"])
+    return jsonify({"status": "success", "approvals": pending})
+
+
+@app.route("/api/devices/<device_id>/approve", methods=["POST"])
+@require_auth
+def approve_device_endpoint(user, device_id):
+    caller_dev_id = user.get("_auth_device_id") or ""
+    if caller_dev_id and caller_dev_id == device_id:
+        return jsonify({"status": "error", "message": "A pending device cannot approve itself."}), 403
+    ok, msg = device_manager.approve_device(user["id"], device_id, approved_by_device_id=caller_dev_id)
+    if not ok:
+        return jsonify({"status": "error", "message": msg}), 404
+    _deliver_to_hud(user["id"], {"type": "device_approved", "device_id": device_id})
+    return jsonify({"status": "success", "message": msg, "device_id": device_id})
+
+
+@app.route("/api/devices/<device_id>/deny", methods=["POST"])
+@require_auth
+def deny_device_endpoint(user, device_id):
+    caller_dev_id = user.get("_auth_device_id") or ""
+    ok, msg = device_manager.deny_device(user["id"], device_id, denied_by_device_id=caller_dev_id)
+    if not ok:
+        return jsonify({"status": "error", "message": msg}), 404
+    device_channel.disconnect_device(device_id, reason="denied")
+    return jsonify({"status": "success", "message": msg})
+
+
+@app.route("/api/devices/<device_id>/request-approval-otp", methods=["POST"])
+@require_auth
+def request_device_approval_otp(user, device_id):
+    ok, msg, _ = auth_service.send_device_approval_otp(user["id"], user["email"], device_id)
+    if not ok:
+        return jsonify({"status": "error", "message": msg}), 404
+    return jsonify({"status": "success", "message": msg})
+
+
+@app.route("/api/devices/<device_id>/approve-otp", methods=["POST"])
+@require_auth
+def approve_device_with_otp(user, device_id):
+    data = request.get_json(silent=True) or {}
+    otp = str(data.get("otp") or "").strip()
+    if len(otp) != 6 or not otp.isdigit():
+        return jsonify({"status": "error", "message": "Valid 6-digit OTP is required."}), 400
+    approval = db.get_latest_device_approval(user["id"], device_id)
+    if not approval or not approval.get("otp_hash"):
+        return jsonify({"status": "error", "message": "No active approval OTP found for this device."}), 404
+    expected_hash = auth_service.hash_otp(otp, approval["otp_salt"])
+    import hmac as _hmac
+    if not _hmac.compare_digest(expected_hash, approval["otp_hash"]):
+        return jsonify({"status": "error", "message": "Invalid approval OTP."}), 400
+    ok, msg = device_manager.approve_device(user["id"], device_id, approved_by_device_id="email_otp")
+    if not ok:
+        return jsonify({"status": "error", "message": msg}), 404
+    dev_tokens = auth_service.generate_tokens(
+        user["id"],
+        user["email"],
+        token_version=int(user.get("token_version", 1) or 1),
+        device_id=device_id,
+        otp_verified_at=int(time.time()),
+    )
+    return jsonify({"status": "success", "message": msg, "tokens": dev_tokens})
+
+
+@app.route("/api/devices/<device_id>/execute", methods=["POST"])
+@require_auth
+def execute_device_tool_direct(user, device_id):
+    """Direct quick-action tool execution without invoking LLM."""
+    data = request.get_json(silent=True) or {}
+    tool = str(data.get("tool") or data.get("action") or "").strip()
+    if not tool:
+        return jsonify({"status": "error", "error_code": "MISSING_TOOL", "message": "Tool name is required."}), 400
+    params = data.get("params") if isinstance(data.get("params"), dict) else {}
+    confirmed = bool(data.get("confirmed", False))
+    from_device = str(data.get("from_device") or user.get("_auth_device_id") or "cloud")
+    timeout = data.get("timeout")
+
+    reply = run_async(
+        device_channel.route_envelope(
+            user_id=user["id"],
+            tool=tool,
+            params=params,
+            from_device=from_device,
+            to_device=device_id,
+            confirmed=confirmed,
+            timeout=float(timeout) if timeout is not None else None,
+        ),
+        timeout=35.0,
+    )
+    http_code = 200
+    if reply.get("error_code") == "CROSS_USER_DENIED":
+        http_code = 403
+    elif reply.get("error_code") == "RATE_LIMITED":
+        http_code = 429
+    return jsonify(reply), http_code
+
+
+@app.route("/api/devices/route", methods=["POST"])
+@require_auth
+def route_device_command(user):
+    """Device-agnostic envelope routing endpoint: any device -> any user-owned device."""
+    data = request.get_json(silent=True) or {}
+    tool = str(data.get("tool") or "").strip()
+    to_device = str(data.get("to_device") or "").strip() or None
+    if not tool:
+        return jsonify({"status": "error", "error_code": "MISSING_TOOL", "message": "Tool name is required."}), 400
+    params = data.get("params") if isinstance(data.get("params"), dict) else {}
+    confirmed = bool(data.get("confirmed", False))
+    from_device = str(data.get("from_device") or user.get("_auth_device_id") or "cloud")
+    timeout = data.get("timeout")
+
+    reply = run_async(
+        device_channel.route_envelope(
+            user_id=user["id"],
+            tool=tool,
+            params=params,
+            from_device=from_device,
+            to_device=to_device,
+            target_device_name=data.get("device_name"),
+            cmd_id=data.get("id"),
+            nonce=data.get("nonce"),
+            confirmed=confirmed,
+            timeout=float(timeout) if timeout is not None else None,
+        ),
+        timeout=35.0,
+    )
+    http_code = 200
+    if reply.get("error_code") == "CROSS_USER_DENIED":
+        http_code = 403
+    elif reply.get("error_code") == "RATE_LIMITED":
+        http_code = 429
+    return jsonify(reply), http_code
+
+
+@app.route("/api/tools", methods=["GET"])
+@require_auth
+def list_live_tools(user):
+    """Return cloud-side tools plus live advertised tools per online device for this user."""
+    cloud_tools = []
+    if kernel and getattr(kernel, "tool_registry", None):
+        for spec in kernel.tool_registry.list_specs():
+            cloud_tools.append({
+                "name": spec.name,
+                "description": spec.description,
+                "parameters": spec.parameters,
+                "danger_level": spec.risk,
+                "category": spec.category,
+            })
+    online_devices = device_channel.get_online_devices_for_user(user["id"])
+    device_tools = [
+        {
+            "device_id": d["id"],
+            "device_name": d["name"],
+            "platform": d["platform"],
+            "state": d.get("state") or {},
+            "tools": device_channel.get_device_tools(d["id"]),
+        }
+        for d in online_devices
+    ]
+    return jsonify({
+        "status": "success",
+        "cloud_tools": cloud_tools,
+        "device_tools": device_tools,
+    })
+
+
+# =====================================================================
+# ARTIFACT SIGNED UPLOAD / DOWNLOAD APIS (24h auto-purge)
+# =====================================================================
+@app.route("/api/artifacts/upload-url", methods=["POST"])
+@require_auth
+def create_artifact_upload_url(user):
+    artifact_service.purge_expired_artifacts()
+    data = request.get_json(silent=True) or {}
+    filename = str(data.get("filename") or "artifact.jpg")
+    mime_type = str(data.get("mime_type") or "image/jpeg")
+    device_id = str(data.get("device_id") or user.get("_auth_device_id") or "")
+    try:
+        ticket = artifact_service.create_signed_upload_ticket(
+            user_id=user["id"],
+            device_id=device_id,
+            filename=filename,
+            mime_type=mime_type,
+        )
+    except ValueError as verr:
+        return jsonify({"status": "error", "message": str(verr)}), 400
+    return jsonify({"status": "success", **ticket})
+
+
+@app.route("/api/artifacts/<artifact_id>/upload", methods=["PUT", "POST"])
+def upload_artifact_signed(artifact_id):
+    uid = request.args.get("uid", "")
+    did = request.args.get("did", "")
+    exp_raw = request.args.get("exp", "0")
+    mime = request.args.get("mime", "application/octet-stream")
+    name = request.args.get("name", "artifact.bin")
+    sig = request.args.get("sig", "")
+    try:
+        exp = int(exp_raw)
+    except ValueError:
+        return jsonify({"status": "error", "message": "Invalid expiry."}), 400
+
+    if not artifact_service.verify_upload_ticket(
+        artifact_id=artifact_id,
+        user_id=uid,
+        device_id=did,
+        exp=exp,
+        mime_type=mime,
+        sig=sig,
+    ):
+        return jsonify({"status": "error", "message": "Invalid or expired upload signature."}), 403
+
+    owner = db.get_user_by_id(uid)
+    if not owner or not owner.get("is_active", 1) or owner.get("gate_state", "active") != "active":
+        return jsonify({"status": "error", "message": "Account is not active."}), 403
+
+    raw_bytes = request.get_data()
+    try:
+        rec = artifact_service.store_artifact_bytes(
+            artifact_id=artifact_id,
+            user_id=uid,
+            device_id=did,
+            filename=name,
+            mime_type=mime,
+            data=raw_bytes,
+        )
+    except ValueError as verr:
+        return jsonify({"status": "error", "message": str(verr)}), 400
+
+    return jsonify({
+        "status": "success",
+        "artifact": {
+            "id": rec["id"],
+            "filename": rec["filename"],
+            "mime_type": rec["mime_type"],
+            "size_bytes": rec["size_bytes"],
+            "sha256": rec["sha256"],
+            "url": rec["url"],
+            "signed_url": rec["signed_url"],
+            "expires_at": rec["expires_at"],
+        },
+    }), 201
+
+
+@app.route("/api/artifacts/<artifact_id>", methods=["GET"])
+def download_artifact(artifact_id):
+    auth_user = get_authenticated_user()
+    target_uid = None
+    if auth_user:
+        target_uid = auth_user["id"]
+    else:
+        uid = request.args.get("uid", "")
+        exp_raw = request.args.get("exp", "0")
+        sig = request.args.get("sig", "")
+        try:
+            exp = int(exp_raw)
+        except ValueError:
+            return jsonify({"status": "error", "message": "Authentication required."}), 401
+        if not artifact_service.verify_download_signature(artifact_id, uid, exp, sig):
+            return jsonify({"status": "error", "message": "Invalid or expired signature."}), 403
+        target_uid = uid
+
+    rec = artifact_service.get_artifact_for_user(artifact_id, target_uid)
+    if not rec:
+        return jsonify({"status": "error", "message": "Artifact not found or expired."}), 404
+    return send_file(rec["file_path"], mimetype=rec["mime_type"], download_name=rec["filename"])
 
 
 @app.route("/api/devices/audit-logs", methods=["GET"])
@@ -2614,6 +2916,7 @@ def start_kernel_background():
     asyncio.set_event_loop(kernel_loop)
     kernel = AIVAKernel(db=db, device_manager=device_manager, device_channel=device_channel)
     kernel.device_channel = device_channel
+    kernel.artifact_service = artifact_service
     kernel.memory_engine.scheduler.hud_deliver = _deliver_to_hud
     if getattr(kernel, "outcome_reporter", None):
         kernel.outcome_reporter.hud_deliver = _deliver_to_hud
@@ -2621,6 +2924,17 @@ def start_kernel_background():
         kernel.whatsapp_service.hud_deliver = _deliver_to_hud
         kernel.whatsapp_service.session_invalidator = invalidate_user_sessions
     device_channel.set_event_loop(kernel_loop)
+    device_channel.start_liveness_reaper()
+
+    def _artifact_purge_loop():
+        while True:
+            time.sleep(3600)
+            try:
+                artifact_service.purge_expired_artifacts()
+            except Exception:
+                pass
+
+    threading.Thread(target=_artifact_purge_loop, daemon=True, name="aiva-artifact-purge").start()
 
     kernel_loop.run_until_complete(kernel.start_server())
     # Start the adaptive voice runtime (listens on mic if available, harmlessly skips if headless)
@@ -2651,7 +2965,9 @@ def main():
     print("📌 Health Check:   http://localhost:5000/health")
     print("=" * 50)
 
-    app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False)
+    host = os.getenv("AIVA_HOST", "0.0.0.0")
+    port = int(os.getenv("AIVA_PORT", "5000"))
+    app.run(host=host, port=port, debug=False, use_reloader=False)
 
 
 if __name__ == "__main__":

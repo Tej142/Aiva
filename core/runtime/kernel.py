@@ -81,6 +81,7 @@ class AIVAKernel:
         from services.database_service import DatabaseService
         from services.device_manager import DeviceManager
         from services.device_channel import DeviceChannel
+        from services.artifact_service import ArtifactService
 
         self.db = db or DatabaseService()
         self.discovery_store = None
@@ -88,6 +89,7 @@ class AIVAKernel:
         self.discovery_scheduler = None
         self.device_manager = device_manager or DeviceManager(self.db)
         self.device_channel = device_channel or DeviceChannel(self.db, self.device_manager)
+        self.artifact_service = ArtifactService(self.db)
         self.active_user_id = None
 
         # =====================================
@@ -343,13 +345,38 @@ class AIVAKernel:
         def _get_active_uid(action_dict):
             return action_dict.get("user_id") or getattr(self, "active_user_id", None)
 
+        def _should_route_remote(uid):
+            return bool(uid and (self.device_channel.get_online_devices_for_user(uid) or self.device_manager.list_devices(uid)))
+
+        async def device_execute_action(action):
+            uid = _get_active_uid(action)
+            if not uid:
+                return {"status": "error", "error": "unauthenticated", "message": "User is not authenticated."}
+            params = action.get("parameters", {})
+            tool_name = action.get("tool") or params.get("tool") or ""
+            tool_params = action.get("tool_params") or params.get("params") or {}
+            to_device = action.get("to_device") or params.get("to_device")
+            target_dev = action.get("device_name") or params.get("device_name")
+            from_dev = action.get("from_device") or params.get("from_device") or "cloud"
+            return await self.device_channel.dispatch_command(
+                user_id=uid,
+                action=tool_name,
+                params=tool_params if isinstance(tool_params, dict) else {},
+                target_device_name=target_dev,
+                to_device=to_device,
+                from_device=from_dev,
+                confirmed=bool(action.get("confirmed", True)),
+            )
+
+        self.capabilities.register("device_execute", device_execute_action)
+
         async def open_url_action(action):
             uid = _get_active_uid(action)
             params = action.get("parameters", {})
             url = params.get("url") or action.get("url") or action.get("query") or ""
             target_dev = action.get("device_name") or params.get("device_name")
 
-            if uid and self.device_channel.get_online_devices_for_user(uid):
+            if _should_route_remote(uid):
                 return await self.device_channel.dispatch_command(
                     user_id=uid,
                     action="open_url",
@@ -392,7 +419,7 @@ class AIVAKernel:
             app_name = action.get("app_name") or action.get("parameters", {}).get("app_name", "")
             target_dev = action.get("device_name") or action.get("parameters", {}).get("device_name")
 
-            if uid and self.device_channel.get_online_devices_for_user(uid):
+            if _should_route_remote(uid):
                 return await self.device_channel.dispatch_command(
                     user_id=uid,
                     action="open_app",
@@ -421,7 +448,7 @@ class AIVAKernel:
             params = action.get("parameters", {})
             act = params.get("action", action.get("action"))
 
-            if uid and self.device_channel.get_online_devices_for_user(uid):
+            if _should_route_remote(uid):
                 act_name = "volume_mute" if act == "mute" else "volume_set"
                 cmd_params = dict(params)
                 if act != "mute" and "level" not in cmd_params and "delta" in cmd_params:
@@ -453,7 +480,7 @@ class AIVAKernel:
             params = action.get("parameters", {})
             media_action = params.get("media_action", action.get("media_action", "play_pause"))
 
-            if uid and self.device_channel.get_online_devices_for_user(uid):
+            if _should_route_remote(uid):
                 return await self.device_channel.dispatch_command(
                     user_id=uid,
                     action=f"media_{media_action}",
@@ -473,13 +500,24 @@ class AIVAKernel:
 
         async def take_screenshot_action(action):
             uid = _get_active_uid(action)
-            if uid and self.device_channel.get_online_devices_for_user(uid):
+            params = action.get("parameters", {})
+            sc_params = {}
+            if params.get("monitor"):
+                sc_params["monitor"] = params["monitor"]
+            if _should_route_remote(uid):
                 res = await self.device_channel.dispatch_command(
                     user_id=uid,
-                    action="screenshot",
-                    params={},
+                    action="take_screenshot",
+                    params=sc_params,
                     target_device_name=action.get("device_name")
                 )
+                if res.get("error_code") == "TOOL_NOT_AVAILABLE":
+                    res = await self.device_channel.dispatch_command(
+                        user_id=uid,
+                        action="screenshot",
+                        params=sc_params,
+                        target_device_name=action.get("device_name")
+                    )
                 if res.get("status") == "success" and "screenshot_base64" in res.get("output", {}):
                     import base64
                     raw_data = base64.b64decode(res["output"]["screenshot_base64"])
@@ -505,7 +543,7 @@ class AIVAKernel:
             params = action.get("parameters", {})
             p_action = params.get("power_action", action.get("power_action", "lock"))
 
-            if uid and self.device_channel.get_online_devices_for_user(uid):
+            if _should_route_remote(uid):
                 return await self.device_channel.dispatch_command(
                     user_id=uid,
                     action="lock_screen" if p_action == "lock" else p_action,
@@ -902,6 +940,7 @@ class AIVAKernel:
             db=self.db,
             discovery_store=self.discovery_store,
             discovery_scheduler=self.discovery_scheduler,
+            artifact_service=self.artifact_service,
         )
         self.agent_orchestrator = AgentOrchestrator(
             registry=self.tool_registry,

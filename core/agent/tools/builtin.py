@@ -110,6 +110,7 @@ def register_builtin_tools(
     db: Any = None,
     discovery_store: Any = None,
     discovery_scheduler: Any = None,
+    artifact_service: Any = None,
 ) -> ToolRegistry:
     """Register all built-in Phase 1 & Phase 2 tools onto `registry`."""
 
@@ -244,27 +245,31 @@ def register_builtin_tools(
         mode = args.get("mode", "capture")
         if mode == "inspect":
             return await _call_cap("inspect_screen", ctx, {"query": args.get("query") or "Describe what is visible on screen."})
-        return await _call_cap("take_screenshot", ctx, {})
+        sc_params: Dict[str, Any] = {}
+        if args.get("monitor"):
+            sc_params["monitor"] = str(args["monitor"]).strip()
+        return await _call_cap("take_screenshot", ctx, sc_params)
 
     registry.register(ToolSpec(
         name="screenshot",
         description=(
-            "Capture a screenshot of the user's primary display or inspect and explain visible screen contents. "
+            "Capture a screenshot of the user's connected device display (primary or all monitors stitched) or inspect visible screen contents. "
             "WHEN to use: When the user asks to take a screenshot, capture the screen, or ask 'what is on my screen'. "
             "WHEN NOT to use: For web searches or general questions that do not depend on the active screen. "
-            "Example: screenshot(mode='capture') or screenshot(mode='inspect', query='What error is shown in the terminal?')"
+            "Example: screenshot(mode='capture') or screenshot(mode='capture', monitor='all')"
         ),
         parameters={
             "type": "object",
             "properties": {
                 "mode": {"type": "string", "enum": ["capture", "inspect"]},
+                "monitor": {"type": "string", "description": "Monitor target: 'primary' (default), 'all', or monitor index like '1'."},
                 "query": {"type": "string", "description": "Question to answer about the screen when mode='inspect'."},
             },
         },
         handler=handle_screenshot,
         risk=RISK_READ,
         allowed_channels=("hud", "voice", "whatsapp"),
-        timeout_s=20.0,
+        timeout_s=25.0,
         category="action",
     ))
 
@@ -275,15 +280,15 @@ def register_builtin_tools(
     registry.register(ToolSpec(
         name="power_control",
         description=(
-            "Control companion device power/security state: lock screen immediately, or sleep, restart, or shutdown (with confirmation). "
-            "WHEN to use: When the user asks to lock their laptop/PC/screen (works from HUD, voice, or WhatsApp), or sleep/restart/shutdown on HUD/voice. "
+            "Control companion device power/security state: lock screen immediately, or sleep, hibernate, restart, or shutdown (with confirmation). "
+            "WHEN to use: When the user asks to lock their laptop/PC/screen, or sleep/restart/shutdown. "
             "WHEN NOT to use: For destructive shutdown/restart/sleep over WhatsApp (blocked by policy), or closing a single desktop app. "
-            "Example: power_control(action='lock') or power_control(action='shutdown')"
+            "Example: power_control(action='lock') or power_control(action='restart')"
         ),
         parameters={
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["lock", "sleep", "restart", "shutdown"]},
+                "action": {"type": "string", "enum": ["lock", "sleep", "hibernate", "restart", "shutdown"]},
             },
             "required": ["action"],
         },
@@ -520,8 +525,45 @@ def register_builtin_tools(
                 "message": "Sending WhatsApp messages requires an explicit user turn.",
             }
         target = _resolve_wa_contact_arg(ctx.user_id, args.get("contact", ""))
+        media_b64 = None
+        media_mime = "image/jpeg"
+        artifact_id = str(args.get("artifact_id") or "").strip()
+        if artifact_id:
+            art_svc = artifact_service or getattr(kernel, "artifact_service", None)
+            if art_svc is not None:
+                if artifact_id.lower() == "latest" and db is not None:
+                    try:
+                        row = db.get_connection().execute(
+                            "SELECT id FROM artifacts WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
+                            (ctx.user_id,),
+                        ).fetchone()
+                        if row:
+                            artifact_id = row["id"]
+                    except Exception:
+                        pass
+                art_tuple = art_svc.read_artifact_bytes(artifact_id, ctx.user_id)
+                if art_tuple is not None:
+                    import base64
+                    art_rec, art_bytes = art_tuple
+                    media_b64 = base64.b64encode(art_bytes).decode("ascii")
+                    media_mime = art_rec.get("mime_type") or "image/jpeg"
+                else:
+                    return {
+                        "status": "error",
+                        "error": "artifact_not_found",
+                        "message": "The requested image/artifact could not be found or expired.",
+                    }
+
+        msg_text = str(args.get("message") or ("Screenshot from AIVA" if media_b64 else "")).strip()
         if whatsapp_service and inspect.iscoroutinefunction(getattr(whatsapp_service, "send_to_contact", None)):
-            return await whatsapp_service.send_to_contact(ctx.user_id, target, args["message"])
+            if media_b64:
+                try:
+                    return await whatsapp_service.send_to_contact(
+                        ctx.user_id, target, msg_text, media_base64=media_b64, media_mime=media_mime
+                    )
+                except TypeError:
+                    pass
+            return await whatsapp_service.send_to_contact(ctx.user_id, target, msg_text)
 
         resolution = _resolve_whatsapp_recipient(whatsapp_service, db, ctx.user_id, target)
         if resolution.get("status") != "found":
@@ -531,15 +573,20 @@ def register_builtin_tools(
             return {"status": "error", "error": "whatsapp_unavailable", "message": "WhatsApp service is unavailable."}
         try:
             res = await whatsapp_service.send_whatsapp_message(
-                c["phone_e164"], args["message"], user_id=ctx.user_id, raw_verbatim=True
+                c["phone_e164"],
+                msg_text,
+                user_id=ctx.user_id,
+                raw_verbatim=True,
+                media_base64=media_b64,
+                media_mime=media_mime,
             )
         except TypeError:
-            res = await whatsapp_service.send_whatsapp_message(c["phone_e164"], args["message"], user_id=ctx.user_id)
+            res = await whatsapp_service.send_whatsapp_message(c["phone_e164"], msg_text, user_id=ctx.user_id)
         if res.get("status") == "success":
             return {
                 "status": "success",
                 "contact": c["display_name"],
-                "message": f"Sent to {c['display_name']}: {args['message']}",
+                "message": f"Sent to {c['display_name']}: {msg_text}",
             }
         return {
             "status": "error",
@@ -550,16 +597,17 @@ def register_builtin_tools(
     registry.register(ToolSpec(
         name="whatsapp_send",
         description=(
-            "Send a WhatsApp text message to a saved contact name, alias ('dad', 'nanna'), 'second number', or 'last_read_sender'. "
-            "WHEN to use: When the user explicitly asks to message, text, or WhatsApp a contact or alias. "
+            "Send a WhatsApp text message (and optionally an image/screenshot artifact_id) to a saved contact name, alias ('dad', 'nanna'), 'second number', or 'last_read_sender'. "
+            "WHEN to use: When the user explicitly asks to message, text, or send a screenshot/message on WhatsApp to a contact or alias. "
             "WHEN NOT to use: When the recipient is ambiguous like 'send it to him' without a name (ask clarification first), or when the user only asked to read messages. "
-            "Example: whatsapp_send(contact='Dad', message='Please bring some snacks when you come home this evening')"
+            "Example: whatsapp_send(contact='Dad', message='Here is my screen', artifact_id='<id>')"
         ),
         parameters={
             "type": "object",
             "properties": {
                 "contact": {"type": "string", "description": "Recipient name, alias, phone, 'second number', or 'last_read_sender'."},
-                "message": {"type": "string", "description": "Verbatim message body to send."},
+                "message": {"type": "string", "description": "Verbatim message body or image caption to send."},
+                "artifact_id": {"type": "string", "description": "Optional artifact ID from a screenshot or file capture to attach as an image."},
             },
             "required": ["contact", "message"],
         },
@@ -1224,6 +1272,7 @@ def register_builtin_tools(
         description=(
             "Check Discovery Mode toggle status, pending/approved note counts, last run status, and daily quota usage. "
             "WHEN to use: When the user asks 'is discovery mode on?', 'discovery status', or 'how many notes did discovery save today?'. "
+            "WHEN NOT to use: To toggle discovery on/off (use discovery_set) or search notes (use discovery_search_notes). "
             "Example: discovery_status()"
         ),
         parameters={"type": "object", "properties": {}},
@@ -1272,6 +1321,7 @@ def register_builtin_tools(
         description=(
             "Trigger an immediate Discovery Mode research pass on an optional topic or the next queued topic. "
             "WHEN to use: When the user says 'run discovery now' or 'research voice assistant UX in discovery mode'. "
+            "WHEN NOT to use: For normal live web searches (use web_research) or checking notes (use discovery_search_notes). "
             "Example: discovery_run_now(topic='voice assistant confirmation UX')"
         ),
         parameters={
@@ -1349,6 +1399,7 @@ def register_builtin_tools(
         description=(
             "Search AIVA's saved Discovery Mode knowledge notes (approved guidelines, how-tos, patterns, facts, trends). "
             "WHEN to use: When the user asks 'what did you learn about voice assistants?', 'search discovery notes for X', or 'show saved notes on Y'. "
+            "WHEN NOT to use: For live web search (use web_research) or toggling discovery (use discovery_set). "
             "Example: discovery_search_notes(query='voice assistants')"
         ),
         parameters={
@@ -1368,6 +1419,48 @@ def register_builtin_tools(
         untrusted_result=True,
         parallel_safe=True,
         category="discovery",
+    ))
+
+    # 15. device_execute (generic device-agnostic tool invocation from advertised live device tools)
+    async def handle_device_execute(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+        err = _require_user(ctx)
+        if err:
+            return err
+        return await _call_cap("device_execute", ctx, {
+            "tool": args["tool"],
+            "params": args.get("params") or {},
+            "to_device": args.get("to_device"),
+            "device_name": args.get("device_name") or ctx.device_name,
+            "confirmed": bool(ctx.confirmed),
+        })
+
+    registry.register(ToolSpec(
+        name="device_execute",
+        description=(
+            "Execute any advertised tool on one of the user's online devices shown in <devices> "
+            "(such as list_monitors, set_brightness, get_clipboard, set_clipboard, show_notification, "
+            "send_file, list_windows, focus_window, uia_find, uia_invoke, vision_click, browser_task, get_system_status). "
+            "WHEN to use: When the user asks to perform a device action advertised in <devices> that is not covered by a more specific tool. "
+            "WHEN NOT to use: For tools that already have dedicated schemas (use screenshot, power_control, media_volume, open_apps_urls, whatsapp_send instead). "
+            "Example: device_execute(tool='set_brightness', params={'level': 60})"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "tool": {"type": "string", "description": "Exact advertised tool name from <devices>."},
+                "params": {"type": "object", "description": "Parameters matching the tool schema."},
+                "to_device": {"type": "string", "description": "Optional target device ID."},
+                "device_name": {"type": "string", "description": "Optional target device name."},
+            },
+            "required": ["tool"],
+        },
+        handler=handle_device_execute,
+        risk=RISK_LOW,
+        risk_tier=1,
+        allowed_channels=("hud", "voice", "whatsapp"),
+        timeout_s=30.0,
+        parallel_safe=False,
+        category="action",
     ))
 
     return registry

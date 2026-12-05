@@ -871,11 +871,13 @@ const server = http.createServer(async (req, res) => {
       try {
         const data = JSON.parse(body || '{}');
         const to = data.to;
-        const text = data.text;
+        const text = data.text || data.caption || '';
+        const imageBase64 = data.image_base64 || '';
+        const mimeType = data.mime_type || 'image/jpeg';
 
-        if (!to || !text) {
+        if (!to || (!text && !imageBase64)) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'bad_request', message: 'Missing to or text parameter' }));
+          res.end(JSON.stringify({ error: 'bad_request', message: 'Missing to or text/image parameter' }));
           return;
         }
 
@@ -888,8 +890,11 @@ const server = http.createServer(async (req, res) => {
         const toJid = data.to_jid || (to.includes('@') ? to : `${to.replace(/\D/g, '')}@s.whatsapp.net`);
         const toDigits = String(toJid).split('@')[0].split(':')[0].replace(/\D/g, '');
         const maskedTo = toDigits.length > 4 ? `+${'*'.repeat(toDigits.length - 4)}${toDigits.slice(-4)}` : '****';
-        console.log(`[WhatsAppBridge] Outbound send to=${maskedTo} len=${String(text).length}`);
-        const sent = await sock.sendMessage(toJid, { text });
+        console.log(`[WhatsAppBridge] Outbound send to=${maskedTo} len=${String(text).length} media=${Boolean(imageBase64)}`);
+        const waPayload = imageBase64
+          ? { image: Buffer.from(imageBase64, 'base64'), mimetype: mimeType, caption: text || undefined }
+          : { text };
+        const sent = await sock.sendMessage(toJid, waPayload);
 
         if (sent?.key?.id) {
           sentMessageIds.add(sent.key.id);

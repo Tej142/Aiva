@@ -175,6 +175,7 @@ class DatabaseService:
         CREATE TABLE IF NOT EXISTS refresh_tokens (
             token_hash TEXT PRIMARY KEY,
             user_id TEXT NOT NULL,
+            device_id TEXT DEFAULT '',
             expires_at REAL NOT NULL,
             created_at REAL NOT NULL,
             revoked INTEGER NOT NULL DEFAULT 0,
@@ -190,6 +191,10 @@ class DatabaseService:
             platform TEXT NOT NULL,
             app_version TEXT,
             device_token_hash TEXT UNIQUE NOT NULL,
+            capabilities_json TEXT NOT NULL DEFAULT '[]',
+            state_json TEXT NOT NULL DEFAULT '{}',
+            approved INTEGER NOT NULL DEFAULT 1,
+            approved_by_device_id TEXT DEFAULT '',
             last_seen REAL,
             status TEXT NOT NULL DEFAULT 'offline',
             created_at REAL NOT NULL,
@@ -199,13 +204,52 @@ class DatabaseService:
         CREATE INDEX IF NOT EXISTS idx_devices_user ON devices(user_id);
         CREATE INDEX IF NOT EXISTS idx_devices_token ON devices(device_token_hash);
 
+        CREATE TABLE IF NOT EXISTS device_approvals (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            device_name TEXT NOT NULL DEFAULT '',
+            platform TEXT NOT NULL DEFAULT '',
+            otp_hash TEXT DEFAULT '',
+            otp_salt TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending',
+            approved_by_device_id TEXT DEFAULT '',
+            expires_at REAL NOT NULL,
+            created_at REAL NOT NULL,
+            resolved_at REAL,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_device_approvals_user ON device_approvals(user_id, status);
+
+        CREATE TABLE IF NOT EXISTS artifacts (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            device_id TEXT DEFAULT '',
+            filename TEXT NOT NULL,
+            mime_type TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            sha256 TEXT DEFAULT '',
+            created_at REAL NOT NULL,
+            expires_at REAL NOT NULL,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifacts_user ON artifacts(user_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_artifacts_expires ON artifacts(expires_at);
+
         CREATE TABLE IF NOT EXISTS command_audit_logs (
             id TEXT PRIMARY KEY,
             user_id TEXT NOT NULL,
             device_id TEXT,
+            from_device TEXT DEFAULT '',
+            to_device TEXT DEFAULT '',
+            tool TEXT DEFAULT '',
             action TEXT NOT NULL,
             params_json TEXT,
             status TEXT NOT NULL,
+            error_code TEXT DEFAULT '',
+            nonce TEXT DEFAULT '',
             result_json TEXT,
             created_at REAL NOT NULL,
             completed_at REAL
@@ -341,6 +385,53 @@ class DatabaseService:
 
         # Check existing columns on otps table
         self._ensure_column(cursor, "otps", "name", "TEXT DEFAULT ''")
+
+        # Extend refresh_tokens, devices, command_audit_logs and add device_approvals & artifacts
+        self._ensure_column(cursor, "refresh_tokens", "device_id", "TEXT DEFAULT ''")
+        self._ensure_column(cursor, "devices", "capabilities_json", "TEXT NOT NULL DEFAULT '[]'")
+        self._ensure_column(cursor, "devices", "state_json", "TEXT NOT NULL DEFAULT '{}'")
+        self._ensure_column(cursor, "devices", "approved", "INTEGER NOT NULL DEFAULT 1")
+        self._ensure_column(cursor, "devices", "approved_by_device_id", "TEXT DEFAULT ''")
+        self._ensure_column(cursor, "command_audit_logs", "from_device", "TEXT DEFAULT ''")
+        self._ensure_column(cursor, "command_audit_logs", "to_device", "TEXT DEFAULT ''")
+        self._ensure_column(cursor, "command_audit_logs", "tool", "TEXT DEFAULT ''")
+        self._ensure_column(cursor, "command_audit_logs", "error_code", "TEXT DEFAULT ''")
+        self._ensure_column(cursor, "command_audit_logs", "nonce", "TEXT DEFAULT ''")
+        cursor.executescript("""
+        CREATE TABLE IF NOT EXISTS device_approvals (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            device_name TEXT NOT NULL DEFAULT '',
+            platform TEXT NOT NULL DEFAULT '',
+            otp_hash TEXT DEFAULT '',
+            otp_salt TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending',
+            approved_by_device_id TEXT DEFAULT '',
+            expires_at REAL NOT NULL,
+            created_at REAL NOT NULL,
+            resolved_at REAL,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_device_approvals_user ON device_approvals(user_id, status);
+
+        CREATE TABLE IF NOT EXISTS artifacts (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            device_id TEXT DEFAULT '',
+            filename TEXT NOT NULL,
+            mime_type TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            sha256 TEXT DEFAULT '',
+            created_at REAL NOT NULL,
+            expires_at REAL NOT NULL,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifacts_user ON artifacts(user_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_artifacts_expires ON artifacts(expires_at);
+        """)
 
         # Ensure WhatsApp tables exist
         cursor.executescript("""
@@ -856,12 +947,12 @@ class DatabaseService:
     # -------------------------------------------------------------
     # REFRESH TOKENS
     # -------------------------------------------------------------
-    def store_refresh_token(self, token_hash: str, user_id: str, expires_at: float):
+    def store_refresh_token(self, token_hash: str, user_id: str, expires_at: float, device_id: str = ""):
         conn = self.get_connection()
         now = time.time()
         conn.execute(
-            "INSERT OR REPLACE INTO refresh_tokens (token_hash, user_id, expires_at, created_at, revoked) VALUES (?, ?, ?, ?, 0)",
-            (token_hash, user_id, expires_at, now)
+            "INSERT OR REPLACE INTO refresh_tokens (token_hash, user_id, device_id, expires_at, created_at, revoked) VALUES (?, ?, ?, ?, ?, 0)",
+            (token_hash, user_id, device_id or "", expires_at, now)
         )
         conn.commit()
 
@@ -883,9 +974,35 @@ class DatabaseService:
         conn.execute("UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?", (user_id,))
         conn.commit()
 
+    def revoke_device_refresh_tokens(self, user_id: str, device_id: str):
+        if not device_id:
+            return
+        conn = self.get_connection()
+        conn.execute(
+            "UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ? AND device_id = ?",
+            (user_id, device_id),
+        )
+        conn.commit()
+
     # -------------------------------------------------------------
     # DEVICES
     # -------------------------------------------------------------
+    @staticmethod
+    def _hydrate_device_row(row: Any) -> Dict[str, Any]:
+        d = dict(row)
+        try:
+            caps = json.loads(d.get("capabilities_json") or "[]")
+            d["capabilities"] = caps if isinstance(caps, list) else []
+        except Exception:
+            d["capabilities"] = []
+        try:
+            st = json.loads(d.get("state_json") or "{}")
+            d["state"] = st if isinstance(st, dict) else {}
+        except Exception:
+            d["state"] = {}
+        d["approved"] = bool(d.get("approved", 1))
+        return d
+
     def create_device(
         self,
         device_id: str,
@@ -893,26 +1010,42 @@ class DatabaseService:
         name: str,
         platform: str,
         app_version: str,
-        device_token_hash: str
+        device_token_hash: str,
+        capabilities_json: str = "[]",
+        state_json: str = "{}",
+        approved: int = 1,
+        approved_by_device_id: str = "",
     ) -> Dict[str, Any]:
         conn = self.get_connection()
         now = time.time()
+        init_status = "online" if approved else "pending_approval"
         conn.execute(
-            """INSERT INTO devices (id, user_id, name, platform, app_version, device_token_hash, last_seen, status, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'online', ?)""",
-            (device_id, user_id, name, platform, app_version, device_token_hash, now, now)
+            """INSERT INTO devices (
+                   id, user_id, name, platform, app_version, device_token_hash,
+                   capabilities_json, state_json, approved, approved_by_device_id,
+                   last_seen, status, created_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                device_id, user_id, name, platform, app_version, device_token_hash,
+                capabilities_json or "[]", state_json or "{}", 1 if approved else 0,
+                approved_by_device_id or "", now, init_status, now
+            )
         )
         conn.commit()
-        return {
+        return self._hydrate_device_row({
             "id": device_id,
             "user_id": user_id,
             "name": name,
             "platform": platform,
             "app_version": app_version,
+            "capabilities_json": capabilities_json or "[]",
+            "state_json": state_json or "{}",
+            "approved": 1 if approved else 0,
+            "approved_by_device_id": approved_by_device_id or "",
             "last_seen": now,
-            "status": "online",
+            "status": init_status,
             "created_at": now
-        }
+        })
 
     def get_device_by_token_hash(self, token_hash: str) -> Optional[Dict[str, Any]]:
         conn = self.get_connection()
@@ -920,7 +1053,7 @@ class DatabaseService:
             "SELECT * FROM devices WHERE device_token_hash = ?",
             (token_hash,)
         ).fetchone()
-        return dict(row) if row else None
+        return self._hydrate_device_row(row) if row else None
 
     def get_device_by_id(self, device_id: str) -> Optional[Dict[str, Any]]:
         conn = self.get_connection()
@@ -928,15 +1061,17 @@ class DatabaseService:
             "SELECT * FROM devices WHERE id = ?",
             (device_id,)
         ).fetchone()
-        return dict(row) if row else None
+        return self._hydrate_device_row(row) if row else None
 
     def list_devices_for_user(self, user_id: str) -> List[Dict[str, Any]]:
         conn = self.get_connection()
         rows = conn.execute(
-            "SELECT id, user_id, name, platform, app_version, last_seen, status, created_at FROM devices WHERE user_id = ? ORDER BY last_seen DESC, created_at DESC",
+            """SELECT id, user_id, name, platform, app_version, capabilities_json,
+                      state_json, approved, approved_by_device_id, last_seen, status, created_at
+               FROM devices WHERE user_id = ? ORDER BY last_seen DESC, created_at DESC""",
             (user_id,)
         ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._hydrate_device_row(r) for r in rows]
 
     def rename_device(self, device_id: str, user_id: str, new_name: str) -> bool:
         conn = self.get_connection()
@@ -947,21 +1082,227 @@ class DatabaseService:
         conn.commit()
         return cursor.rowcount > 0
 
-    def update_device_status(self, device_id: str, status: str, last_seen: Optional[float] = None):
+    def update_device_status(
+        self,
+        device_id: str,
+        status: str,
+        last_seen: Optional[float] = None,
+        state_json: Optional[str] = None,
+    ):
         conn = self.get_connection()
         ts = last_seen or time.time()
+        if state_json is not None:
+            conn.execute(
+                "UPDATE devices SET status = ?, last_seen = ?, state_json = ? WHERE id = ?",
+                (status, ts, state_json, device_id)
+            )
+        else:
+            conn.execute(
+                "UPDATE devices SET status = ?, last_seen = ? WHERE id = ?",
+                (status, ts, device_id)
+            )
+        conn.commit()
+
+    def update_device_capabilities(self, device_id: str, capabilities_json: str):
+        conn = self.get_connection()
         conn.execute(
-            "UPDATE devices SET status = ?, last_seen = ? WHERE id = ?",
-            (status, ts, device_id)
+            "UPDATE devices SET capabilities_json = ? WHERE id = ?",
+            (capabilities_json or "[]", device_id)
         )
         conn.commit()
 
+    def set_device_approved(
+        self,
+        device_id: str,
+        user_id: str,
+        approved: bool = True,
+        approved_by_device_id: str = "",
+    ) -> bool:
+        conn = self.get_connection()
+        cursor = conn.execute(
+            """UPDATE devices
+               SET approved = ?, approved_by_device_id = ?,
+                   status = CASE WHEN ? = 1 AND status = 'pending_approval' THEN 'offline' ELSE status END
+               WHERE id = ? AND user_id = ?""",
+            (1 if approved else 0, approved_by_device_id or "", 1 if approved else 0, device_id, user_id)
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    def mark_stale_devices_offline(self, cutoff_ts: float) -> List[str]:
+        conn = self.get_connection()
+        rows = conn.execute(
+            "SELECT id FROM devices WHERE status = 'online' AND (last_seen IS NULL OR last_seen < ?)",
+            (cutoff_ts,)
+        ).fetchall()
+        stale_ids = [r["id"] for r in rows]
+        if stale_ids:
+            conn.execute(
+                "UPDATE devices SET status = 'offline' WHERE status = 'online' AND (last_seen IS NULL OR last_seen < ?)",
+                (cutoff_ts,)
+            )
+            conn.commit()
+        return stale_ids
+
     def delete_device(self, device_id: str, user_id: str) -> bool:
         conn = self.get_connection()
+        conn.execute(
+            "UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ? AND device_id = ?",
+            (user_id, device_id),
+        )
         cursor = conn.execute(
             "DELETE FROM devices WHERE id = ? AND user_id = ?",
             (device_id, user_id)
         )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    # -------------------------------------------------------------
+    # DEVICE APPROVALS
+    # -------------------------------------------------------------
+    def create_device_approval(
+        self,
+        approval_id: str,
+        user_id: str,
+        device_id: str,
+        device_name: str,
+        platform: str,
+        expires_at: float,
+        otp_hash: str = "",
+        otp_salt: str = "",
+    ) -> Dict[str, Any]:
+        conn = self.get_connection()
+        now = time.time()
+        conn.execute(
+            """INSERT INTO device_approvals (
+                   id, user_id, device_id, device_name, platform,
+                   otp_hash, otp_salt, status, expires_at, created_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)""",
+            (approval_id, user_id, device_id, device_name, platform, otp_hash, otp_salt, expires_at, now)
+        )
+        conn.commit()
+        return {
+            "id": approval_id,
+            "user_id": user_id,
+            "device_id": device_id,
+            "device_name": device_name,
+            "platform": platform,
+            "status": "pending",
+            "expires_at": expires_at,
+            "created_at": now,
+        }
+
+    def get_latest_device_approval(self, user_id: str, device_id: str) -> Optional[Dict[str, Any]]:
+        conn = self.get_connection()
+        row = conn.execute(
+            """SELECT * FROM device_approvals
+               WHERE user_id = ? AND device_id = ? AND status = 'pending' AND expires_at > ?
+               ORDER BY created_at DESC LIMIT 1""",
+            (user_id, device_id, time.time())
+        ).fetchone()
+        return dict(row) if row else None
+
+    def update_device_approval_otp(self, approval_id: str, otp_hash: str, otp_salt: str, expires_at: float) -> None:
+        conn = self.get_connection()
+        conn.execute(
+            "UPDATE device_approvals SET otp_hash = ?, otp_salt = ?, expires_at = ? WHERE id = ?",
+            (otp_hash, otp_salt, expires_at, approval_id)
+        )
+        conn.commit()
+
+    def list_pending_device_approvals(self, user_id: str) -> List[Dict[str, Any]]:
+        conn = self.get_connection()
+        rows = conn.execute(
+            """SELECT id, user_id, device_id, device_name, platform, status, expires_at, created_at
+               FROM device_approvals
+               WHERE user_id = ? AND status = 'pending' AND expires_at > ?
+               ORDER BY created_at DESC""",
+            (user_id, time.time())
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def resolve_device_approval(
+        self,
+        user_id: str,
+        device_id: str,
+        status: str,
+        approved_by_device_id: str = "",
+    ) -> bool:
+        conn = self.get_connection()
+        now = time.time()
+        cursor = conn.execute(
+            """UPDATE device_approvals
+               SET status = ?, approved_by_device_id = ?, resolved_at = ?
+               WHERE user_id = ? AND device_id = ? AND status = 'pending'""",
+            (status, approved_by_device_id or "", now, user_id, device_id)
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    # -------------------------------------------------------------
+    # ARTIFACTS
+    # -------------------------------------------------------------
+    def create_artifact(
+        self,
+        artifact_id: str,
+        user_id: str,
+        device_id: str,
+        filename: str,
+        mime_type: str,
+        file_path: str,
+        size_bytes: int,
+        sha256: str,
+        expires_at: float,
+    ) -> Dict[str, Any]:
+        conn = self.get_connection()
+        now = time.time()
+        conn.execute(
+            """INSERT INTO artifacts (
+                   id, user_id, device_id, filename, mime_type, file_path,
+                   size_bytes, sha256, created_at, expires_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (artifact_id, user_id, device_id or "", filename, mime_type, file_path, size_bytes, sha256, now, expires_at)
+        )
+        conn.commit()
+        return {
+            "id": artifact_id,
+            "user_id": user_id,
+            "device_id": device_id or "",
+            "filename": filename,
+            "mime_type": mime_type,
+            "file_path": file_path,
+            "size_bytes": size_bytes,
+            "sha256": sha256,
+            "created_at": now,
+            "expires_at": expires_at,
+        }
+
+    def get_artifact(self, artifact_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        conn = self.get_connection()
+        if user_id:
+            row = conn.execute(
+                "SELECT * FROM artifacts WHERE id = ? AND user_id = ?",
+                (artifact_id, user_id)
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT * FROM artifacts WHERE id = ?",
+                (artifact_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_expired_artifacts(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
+        conn = self.get_connection()
+        ts = now if now is not None else time.time()
+        rows = conn.execute(
+            "SELECT * FROM artifacts WHERE expires_at <= ?",
+            (ts,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_artifact(self, artifact_id: str) -> bool:
+        conn = self.get_connection()
+        cursor = conn.execute("DELETE FROM artifacts WHERE id = ?", (artifact_id,))
         conn.commit()
         return cursor.rowcount > 0
 
@@ -975,14 +1316,24 @@ class DatabaseService:
         device_id: Optional[str],
         action: str,
         params_json: str,
-        status: str = "dispatched"
+        status: str = "dispatched",
+        from_device: str = "",
+        to_device: str = "",
+        tool: str = "",
+        error_code: str = "",
+        nonce: str = "",
     ):
         conn = self.get_connection()
         now = time.time()
         conn.execute(
-            """INSERT INTO command_audit_logs (id, user_id, device_id, action, params_json, status, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (log_id, user_id, device_id, action, params_json, status, now)
+            """INSERT INTO command_audit_logs (
+                   id, user_id, device_id, from_device, to_device, tool,
+                   action, params_json, status, error_code, nonce, created_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                log_id, user_id, device_id, from_device or "", to_device or (device_id or ""),
+                tool or action, action, params_json, status, error_code or "", nonce or "", now
+            )
         )
         conn.commit()
 
@@ -990,14 +1341,21 @@ class DatabaseService:
         self,
         log_id: str,
         status: str,
-        result_json: Optional[str] = None
+        result_json: Optional[str] = None,
+        error_code: Optional[str] = None,
     ):
         conn = self.get_connection()
         now = time.time()
-        conn.execute(
-            "UPDATE command_audit_logs SET status = ?, result_json = ?, completed_at = ? WHERE id = ?",
-            (status, result_json, now, log_id)
-        )
+        if error_code is not None:
+            conn.execute(
+                "UPDATE command_audit_logs SET status = ?, result_json = ?, error_code = ?, completed_at = ? WHERE id = ?",
+                (status, result_json, error_code, now, log_id)
+            )
+        else:
+            conn.execute(
+                "UPDATE command_audit_logs SET status = ?, result_json = ?, completed_at = ? WHERE id = ?",
+                (status, result_json, now, log_id)
+            )
         conn.commit()
 
     def get_recent_audit_logs(self, user_id: str, limit: int = 50) -> List[Dict[str, Any]]:

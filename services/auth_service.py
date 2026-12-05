@@ -215,7 +215,12 @@ class AuthService:
 
         # Generate JWT access token & refresh token bound to current token_version
         tv = int(user.get("token_version", 1) or 1)
-        tokens = self.generate_tokens(user["id"], user["email"], token_version=tv)
+        tokens = self.generate_tokens(
+            user["id"],
+            user["email"],
+            token_version=tv,
+            otp_verified_at=int(time.time()),
+        )
         return True, "Verification successful.", {
             "user": {
                 "id": user["id"],
@@ -233,12 +238,19 @@ class AuthService:
     # -------------------------------------------------------------
     # TOKEN LIFECYCLE
     # -------------------------------------------------------------
-    def generate_tokens(self, user_id: str, email: str, token_version: Optional[int] = None) -> Dict[str, Any]:
+    def generate_tokens(
+        self,
+        user_id: str,
+        email: str,
+        token_version: Optional[int] = None,
+        device_id: str = "",
+        otp_verified_at: Optional[int] = None,
+    ) -> Dict[str, Any]:
         now = time.time()
         if token_version is None:
             user = self.db.get_user_by_id(user_id)
             token_version = int(user.get("token_version", 1) or 1) if user else 1
-        access_payload = {
+        access_payload: Dict[str, Any] = {
             "sub": user_id,
             "email": email,
             "type": "access",
@@ -247,19 +259,24 @@ class AuthService:
             "iat": int(now),
             "exp": int(now + self.access_token_expiry_sec)
         }
+        if device_id:
+            access_payload["did"] = device_id
+        if otp_verified_at is not None:
+            access_payload["otp_at"] = int(otp_verified_at)
         access_token = jwt.encode(access_payload, self.jwt_secret, algorithm="HS256")
 
         # Refresh token: 64-char hex string
         raw_refresh = secrets.token_hex(32)
         refresh_hash = self.hash_token(raw_refresh)
         refresh_expires_at = now + self.refresh_token_expiry_sec
-        self.db.store_refresh_token(refresh_hash, user_id, refresh_expires_at)
+        self.db.store_refresh_token(refresh_hash, user_id, refresh_expires_at, device_id=device_id or "")
 
         return {
             "access_token": access_token,
             "refresh_token": raw_refresh,
             "token_type": "Bearer",
-            "expires_in": self.access_token_expiry_sec
+            "expires_in": self.access_token_expiry_sec,
+            "device_id": device_id or "",
         }
 
     def verify_access_token(self, token: str) -> Optional[Dict[str, Any]]:
@@ -279,6 +296,11 @@ class AuthService:
                                 return None
                         except (TypeError, ValueError):
                             return None
+                did = payload.get("did")
+                if did:
+                    dev = self.db.get_device_by_id(did)
+                    if not dev or dev.get("user_id") != sub or not dev.get("approved", True):
+                        return None
             return payload
         except (jwt.ExpiredSignatureError, jwt.InvalidTokenError):
             return None
@@ -296,12 +318,36 @@ class AuthService:
         if not user or not user.get("is_active", 1) or user.get("gate_state") in ("blocked", "revoked"):
             return False, "User account is inactive, blocked, or not found.", None
 
-        # Issue new access token (keep same refresh token or rotate)
-        tokens = self.generate_tokens(user["id"], user["email"], token_version=int(user.get("token_version", 1) or 1))
-        # Revoke old refresh token on rotation
+        did = record.get("device_id") or ""
+        if did:
+            dev = self.db.get_device_by_id(did)
+            if not dev or dev.get("user_id") != user["id"] or not dev.get("approved", True):
+                self.db.revoke_refresh_token(refresh_hash)
+                return False, "Device has been revoked or is awaiting approval.", None
+
+        # Rotate refresh token & preserve device binding
+        tokens = self.generate_tokens(
+            user["id"],
+            user["email"],
+            token_version=int(user.get("token_version", 1) or 1),
+            device_id=did,
+        )
         self.db.revoke_refresh_token(refresh_hash)
 
         return True, "Token refreshed successfully.", tokens
+
+    def send_device_approval_otp(self, user_id: str, email: str, device_id: str) -> Tuple[bool, str, Optional[str]]:
+        """Generate & email a 6-digit OTP specifically to approve a pending device."""
+        approval = self.db.get_latest_device_approval(user_id, device_id)
+        if not approval:
+            return False, "No pending approval found for this device.", None
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        salt = secrets.token_hex(16)
+        code_hash = self.hash_otp(otp_code, salt)
+        self._last_generated_otp_debug[f"device:{device_id}"] = otp_code
+        self.db.update_device_approval_otp(approval["id"], code_hash, salt, time.time() + self.otp_expiry_sec)
+        self.send_brevo_otp_email(email, otp_code)
+        return True, "Approval OTP sent to your email.", otp_code
 
     def revoke_refresh_token(self, refresh_token: str) -> bool:
         if not refresh_token:

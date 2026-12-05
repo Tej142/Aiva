@@ -607,8 +607,10 @@ class WhatsAppService:
         to_jid: Optional[str] = None,
         *,
         raw_verbatim: bool = False,
+        media_base64: Optional[str] = None,
+        media_mime: str = "image/jpeg",
     ) -> Dict[str, Any]:
-        """Send an outbound WhatsApp message through AIVA's Baileys bridge."""
+        """Send an outbound WhatsApp message (text and/or image) through AIVA's Baileys bridge."""
         cfg = get_wa_config()
         phone = normalize_phone(to_phone)
         if not phone:
@@ -621,7 +623,7 @@ class WhatsAppService:
             return {"status": "error", "error": "rate_limit_exceeded"}
 
         out_text = str(message or "").strip() if raw_verbatim else format_for_whatsapp(message, max_chars=cfg.max_message_chars)
-        if not out_text:
+        if not out_text and not media_base64:
             return {"status": "error", "error": "empty_message"}
 
         delay_sec = max(0.0, cfg.reply_delay_ms / 1000.0) + random.uniform(0.02, 0.15)
@@ -632,7 +634,11 @@ class WhatsAppService:
         import urllib.request
 
         target_jid = to_jid if (to_jid and "@" in to_jid) else f"{phone}@s.whatsapp.net"
-        payload = json.dumps({"to": phone, "to_jid": target_jid, "text": out_text}).encode("utf-8")
+        body_obj: Dict[str, Any] = {"to": phone, "to_jid": target_jid, "text": out_text}
+        if media_base64:
+            body_obj["image_base64"] = media_base64
+            body_obj["mime_type"] = media_mime or "image/jpeg"
+        payload = json.dumps(body_obj).encode("utf-8")
         url = f"http://127.0.0.1:{cfg.bridge_port}/send"
         req = urllib.request.Request(
             url,
@@ -738,8 +744,16 @@ class WhatsAppService:
         )
         return {"status": "updated", "contact": updated or c}
 
-    async def send_to_contact(self, user_id: str, target_query: str, message_text: str) -> Dict[str, Any]:
-        """Send verbatim text to a saved contact from AIVA's account; confirm back to user."""
+    async def send_to_contact(
+        self,
+        user_id: str,
+        target_query: str,
+        message_text: str,
+        *,
+        media_base64: Optional[str] = None,
+        media_mime: str = "image/jpeg",
+    ) -> Dict[str, Any]:
+        """Send verbatim text (and optional image) to a saved contact from AIVA's account; confirm back to user."""
         cfg = get_wa_config()
         user = self.db.get_user_by_id(user_id)
         if not user or not user.get("is_active", 1) or user.get("gate_state", "active") != "active":
@@ -754,7 +768,7 @@ class WhatsAppService:
 
         contact = resolution["contact"]
         out_msg = str(message_text or "").strip()
-        if not out_msg:
+        if not out_msg and not media_base64:
             return {"status": "error", "message": "Message text cannot be empty."}
 
         try:
@@ -763,6 +777,8 @@ class WhatsAppService:
                 out_msg,
                 user_id=user_id,
                 raw_verbatim=True,  # Send exact message text without "Sent via AIVA" signature
+                media_base64=media_base64,
+                media_mime=media_mime,
             )
         except TypeError:
             send_res = await self.send_whatsapp_message(

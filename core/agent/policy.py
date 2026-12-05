@@ -93,6 +93,7 @@ _TURN_ORIGIN_EXPLICIT_TOOLS = frozenset({
     "create_reminder",
     "discovery_set",
     "discovery_run_now",
+    "device_execute",
 })
 
 _TAINT_PROTECTED_ACTION_TOOLS = frozenset({
@@ -106,6 +107,7 @@ _TAINT_PROTECTED_ACTION_TOOLS = frozenset({
     "browser_actions",
     "create_reminder",
     "whatsapp_contact_preference",
+    "device_execute",
 })
 
 
@@ -184,6 +186,11 @@ def evaluate_tool_risk(
                     blocked_message=f"'power_control' ({op}) is disabled on the whatsapp channel for security.",
                 )
             if not confirmed:
+                extra_warn = (
+                    " AIVA will lose contact with your PC until it wakes or boots back up (consider 'restart' instead)."
+                    if op in ("sleep", "hibernate", "shutdown")
+                    else ""
+                )
                 return RiskDecision(
                     allowed=False,
                     risk_level=RISK_CONFIRM,
@@ -191,8 +198,30 @@ def evaluate_tool_risk(
                     reason="destructive_power_action",
                     action_label=op,
                     confirmation_prompt=(
-                        f"I'm ready to {op} your PC. Please say 'confirm' to proceed, or 'cancel' to abort."
+                        f"I'm ready to {op} your PC.{extra_warn} Please say 'confirm' to proceed, or 'cancel' to abort."
                     ),
+                )
+            return RiskDecision(allowed=True, risk_level=RISK_CONFIRM)
+        return RiskDecision(allowed=True, risk_level=RISK_LOW)
+
+    if spec.name == "device_execute":
+        target_tool = str(args.get("tool") or "").strip().lower()
+        if target_tool in ("shutdown", "restart", "reboot", "sleep", "hibernate", "delete_file", "run_command", "close_app"):
+            if chan == "whatsapp":
+                return RiskDecision(
+                    allowed=False,
+                    risk_level=RISK_CONFIRM,
+                    reason="channel_blocked",
+                    blocked_message=f"'{target_tool}' is disabled on WhatsApp for security.",
+                )
+            if not confirmed:
+                return RiskDecision(
+                    allowed=False,
+                    risk_level=RISK_CONFIRM,
+                    requires_confirmation=True,
+                    reason="dangerous_device_tool",
+                    action_label=target_tool,
+                    confirmation_prompt=f"'{target_tool}' is a sensitive action. Please say 'confirm' to proceed, or 'cancel' to abort.",
                 )
             return RiskDecision(allowed=True, risk_level=RISK_CONFIRM)
         return RiskDecision(allowed=True, risk_level=RISK_LOW)
